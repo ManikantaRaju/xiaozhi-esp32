@@ -8,6 +8,8 @@
 //   (SetEmotion: happy, sad, surprised, thinking, angry, loving, winking, sleepy, confused, ...).
 // - The motion board (MitraMotion): while it draws, the eyes look at the pen (live position from STATUS, robot mm),
 //   lids a little lower (concentrating). When a drawing ends: happy (done), surprised (stopped), oops (failed).
+// - Subtitles (2026-12-09): the bottom TEXT_H rows show what Mitra heard (yellow) and what it says (white), 2 lines,
+//   long ones scroll; cleared when a new turn starts and 8 s after Mitra is idle again. The eyes sit higher to make room.
 // - Text the child or parent must read (Wi-Fi setup, activation code, upgrade, errors, system messages) hides the
 //   eyes so the stock UI shows; a system message shows for 4 s.
 #pragma once
@@ -43,6 +45,16 @@ public:
         lv_canvas_set_buffer(canvas_, buf_, W, H, LV_COLOR_FORMAT_RGB565);
         lv_obj_set_pos(canvas_, (width_ - W) / 2, (height_ - H) / 2);
         lv_obj_remove_flag(canvas_, LV_OBJ_FLAG_CLICKABLE);
+        label_ = lv_label_create(lv_layer_top());
+        lv_obj_set_size(label_, W - 4, TEXT_H);
+        lv_obj_set_pos(label_, (width_ - W) / 2 + 2, (height_ - H) / 2 + H - TEXT_H);
+        lv_obj_set_style_text_font(label_, &lv_font_montserrat_14, 0);
+        lv_obj_set_style_text_align(label_, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_set_style_bg_color(label_, lv_color_black(), 0);
+        lv_obj_set_style_bg_opa(label_, LV_OPA_COVER, 0);
+        lv_label_set_long_mode(label_, LV_LABEL_LONG_MODE_SCROLL);
+        lv_label_set_text(label_, "");
+        lv_obj_add_flag(label_, LV_OBJ_FLAG_HIDDEN);
         next_blink_ = Now() + 2.0f;
         next_glance_ = Now() + 1.5f;
         lv_timer_create([](lv_timer_t* t) { static_cast<MitraEyesDisplay*>(lv_timer_get_user_data(t))->Frame(); },
@@ -62,13 +74,20 @@ public:
         if (role && !strcmp(role, "system") && content && content[0]) {
             std::lock_guard<std::mutex> l(mu_);
             text_until_ = Now() + 4.0f;                   // let the stock UI show it
+        } else if (role && (!strcmp(role, "user") || !strcmp(role, "assistant")) && content && content[0]) {
+            std::lock_guard<std::mutex> l(mu_);           // shown by Frame() (LVGL calls only with the display lock)
+            sub_text_ = content;
+            sub_user_ = !strcmp(role, "user");
+            sub_at_ = Now();
+            sub_dirty_ = true;
         }
         SpiLcdDisplay::SetChatMessage(role, content);
     }
 
 private:
     static constexpr int W = 160, H = 128;
-    static constexpr int EYE_W = 40, EYE_H = 56, CX_L = 50, CX_R = 110, CY = 58;   // CX_L = the child's left
+    static constexpr int EYE_W = 40, EYE_H = 56, CX_L = 50, CX_R = 110, CY = 46;   // CX_L = the child's left
+    static constexpr int TEXT_H = 32;               // subtitle band at the bottom (2 lines of Montserrat 14)
     static constexpr uint16_t WHITE = 0xFFFF, BLACK = 0x0000, PINK = 0xFBD2, CYAN = 0x07FF;
 
     // one eye's shape; every frame the drawn shape eases toward the target
@@ -81,6 +100,10 @@ private:
     struct Face { Eye l, r; float cheeks = 0, bob = 0, shake = 0, sweat = 0; };
 
     lv_obj_t* canvas_ = nullptr;
+    lv_obj_t* label_ = nullptr;
+    std::string sub_text_;
+    bool sub_user_ = false, sub_dirty_ = false, sub_shown_ = false;
+    float sub_at_ = 0;
     uint16_t* buf_ = nullptr;
     std::mutex mu_;
     std::string emotion_ = "neutral";
@@ -212,7 +235,14 @@ private:
         if (!canvas_) return;
         float now = Now();
         int state = Application::GetInstance().GetDeviceState();
-        if (state != last_state_) { last_state_ = state; idle_since_ = now; }
+        if (state != last_state_) {
+            if (state == kDeviceStateListening) {          // a new turn: clear the last one's subtitle
+                std::lock_guard<std::mutex> l(mu_);
+                if (!sub_text_.empty() && now - sub_at_ > 0.5f) { sub_text_.clear(); sub_dirty_ = true; }
+            }
+            last_state_ = state;
+            idle_since_ = now;
+        }
         float text_until;
         { std::lock_guard<std::mutex> l(mu_); text_until = text_until_; }
         bool hide = state == kDeviceStateWifiConfiguring || state == kDeviceStateActivating ||
@@ -222,7 +252,9 @@ private:
             hidden_ = hide;
             if (hide) lv_obj_add_flag(canvas_, LV_OBJ_FLAG_HIDDEN);
             else lv_obj_remove_flag(canvas_, LV_OBJ_FLAG_HIDDEN);
+            sub_dirty_ = true;
         }
+        Subtitle(now, state, hide);
         if (hide) return;
 
         Face t;
@@ -264,6 +296,26 @@ private:
             for (int k = 1; k <= 8; k++) Rect(CX_R + 30 - (8 - k) / 2, y - 4 - k, 8 - k + 1, 1, CYAN);   // drop tip
         }
         lv_obj_invalidate(canvas_);
+    }
+
+    void Subtitle(float now, int state, bool hide) {
+        std::lock_guard<std::mutex> l(mu_);
+        if (!sub_text_.empty() && state == kDeviceStateIdle && now - idle_since_ > 8 && now - sub_at_ > 8) {
+            sub_text_.clear();
+            sub_dirty_ = true;
+        }
+        if (!sub_dirty_) return;
+        sub_dirty_ = false;
+        bool show = !hide && !sub_text_.empty();
+        if (show) {
+            lv_obj_set_style_text_color(label_, sub_user_ ? lv_color_hex(0xFFD54A) : lv_color_white(), 0);
+            lv_label_set_text(label_, sub_text_.c_str());
+        }
+        if (show != sub_shown_) {
+            sub_shown_ = show;
+            if (show) lv_obj_remove_flag(label_, LV_OBJ_FLAG_HIDDEN);
+            else lv_obj_add_flag(label_, LV_OBJ_FLAG_HIDDEN);
+        }
     }
 
     void DrawEye(int cx, float cy, const Eye& e, float blink, bool left) {

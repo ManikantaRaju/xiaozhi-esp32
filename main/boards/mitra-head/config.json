@@ -15,7 +15,7 @@
                 "CONFIG_BT_NIMBLE_MEM_ALLOC_MODE_EXTERNAL=y",
                 "CONFIG_BT_NIMBLE_ATT_PREFERRED_MTU=400",
                 "CONFIG_BT_NIMBLE_SECURITY_ENABLE=n",
-                "CONFIG_OTA_URL=\"http://192.168.88.5:8003/xiaozhi/ota/\""
+                "CONFIG_OTA_URL=\"http://192.168.88.8:8003/xiaozhi/ota/\""
             ]
         }
     ]

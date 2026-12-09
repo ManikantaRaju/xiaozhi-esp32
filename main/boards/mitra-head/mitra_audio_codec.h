@@ -24,6 +24,13 @@ public:
         hp_a_ = rc / (rc + dt);
     }
 
+    // Full volume at every start (user 2026-12-09: "highest"). Xiaozhi scales the samples by (volume / 100)^2, so its
+    // default 70 played at half amplitude. "Hey Kira, turn the volume down" still works until the next restart.
+    void Start() override {
+        NoAudioCodecDuplex::Start();
+        if (output_volume_ != 100) SetOutputVolume(100);
+    }
+
 protected:
     // Mic path = the one that recognised far better in the user's ESP32-Groq-Speech-to-Text test sketch (same INMP441,
     // same pins, 2026-11-28): two cascaded one-pole high-pass filters at MITRA_MIC_HP_HZ remove the DC offset and the
