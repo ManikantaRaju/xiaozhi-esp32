@@ -1,0 +1,2 @@
+# Mitra: shell scripts run in Docker (Linux): keep LF on Windows checkouts
+*.sh text eol=lf
