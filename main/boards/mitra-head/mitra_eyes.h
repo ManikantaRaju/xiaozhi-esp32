@@ -1,0 +1,312 @@
+// Mitra head: animated eyes that follow what Mitra is doing (the stage 8 sketch's eyes, head/mitra_head_s8/eyes.h,
+// moved into Xiaozhi). A full-screen canvas on LVGL's top layer over the stock chat UI, redrawn ~20 times a second
+// from an LVGL timer (runs in the LVGL task, display lock held).
+//
+// What drives them, every frame:
+// - Xiaozhi's device state: idle = calm, looking around, blinking (sleepy after 3 min); connecting = thinking (looking
+//   up); listening = wide open, looking at the child; speaking = a gentle talking bob + the emotion the AI sends
+//   (SetEmotion: happy, sad, surprised, thinking, angry, loving, winking, sleepy, confused, ...).
+// - The motion board (MitraMotion): while it draws, the eyes look at the pen (live position from STATUS, robot mm),
+//   lids a little lower (concentrating). When a drawing ends: happy (done), surprised (stopped), oops (failed).
+// - Text the child or parent must read (Wi-Fi setup, activation code, upgrade, errors, system messages) hides the
+//   eyes so the stock UI shows; a system message shows for 4 s.
+#pragma once
+
+#include <esp_heap_caps.h>
+#include <esp_random.h>
+#include <esp_timer.h>
+#include <cmath>
+#include <cstring>
+#include <mutex>
+#include <string>
+
+#include "application.h"
+#include "display/lcd_display.h"
+#include "mitra_motion.h"
+
+class MitraEyesDisplay : public SpiLcdDisplay {
+public:
+    using SpiLcdDisplay::SpiLcdDisplay;
+
+    void SetupUI() override {
+        SpiLcdDisplay::SetupUI();
+        DisplayLockGuard lock(this);
+        buf_ = (uint16_t*)heap_caps_aligned_alloc(64, W * H * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (!buf_) buf_ = (uint16_t*)heap_caps_aligned_alloc(64, W * H * 2, MALLOC_CAP_8BIT);
+        if (!buf_) { ESP_LOGE("MitraEyes", "no memory for the eyes: stock UI only"); return; }
+        if (lv_draw_buf_width_to_stride(W, LV_COLOR_FORMAT_RGB565) != W * 2) {   // the drawing code assumes no padding
+            ESP_LOGE("MitraEyes", "canvas stride is padded: stock UI only");
+            return;
+        }
+        memset(buf_, 0, W * H * 2);
+        canvas_ = lv_canvas_create(lv_layer_top());
+        lv_canvas_set_buffer(canvas_, buf_, W, H, LV_COLOR_FORMAT_RGB565);
+        lv_obj_set_pos(canvas_, (width_ - W) / 2, (height_ - H) / 2);
+        lv_obj_remove_flag(canvas_, LV_OBJ_FLAG_CLICKABLE);
+        next_blink_ = Now() + 2.0f;
+        next_glance_ = Now() + 1.5f;
+        lv_timer_create([](lv_timer_t* t) { static_cast<MitraEyesDisplay*>(lv_timer_get_user_data(t))->Frame(); },
+                        50, this);
+    }
+
+    bool SetEmotion(const char* emotion) override {
+        {
+            std::lock_guard<std::mutex> l(mu_);
+            emotion_ = emotion ? emotion : "neutral";
+            emotion_at_ = Now();
+        }
+        return SpiLcdDisplay::SetEmotion(emotion);
+    }
+
+    void SetChatMessage(const char* role, const char* content) override {
+        if (role && !strcmp(role, "system") && content && content[0]) {
+            std::lock_guard<std::mutex> l(mu_);
+            text_until_ = Now() + 4.0f;                   // let the stock UI show it
+        }
+        SpiLcdDisplay::SetChatMessage(role, content);
+    }
+
+private:
+    static constexpr int W = 160, H = 128;
+    static constexpr int EYE_W = 40, EYE_H = 56, CX_L = 50, CX_R = 110, CY = 58;   // CX_L = the child's left
+    static constexpr uint16_t WHITE = 0xFFFF, BLACK = 0x0000, PINK = 0xFBD2, CYAN = 0x07FF;
+
+    // one eye's shape; every frame the drawn shape eases toward the target
+    struct Eye {
+        float w = EYE_W, h = EYE_H, dx = 0, dy = 0;
+        float lid_in = 0, lid_out = 0;  // top lid cover (0..1 of the eye height) at the inner / outer corner
+        float happy = 0;                // > 0.5: bottom cut away (smiling eye)
+        float open = 1;                 // blink / wink
+    };
+    struct Face { Eye l, r; float cheeks = 0, bob = 0, shake = 0, sweat = 0; };
+
+    lv_obj_t* canvas_ = nullptr;
+    uint16_t* buf_ = nullptr;
+    std::mutex mu_;
+    std::string emotion_ = "neutral";
+    float emotion_at_ = 0, text_until_ = 0;
+    Face cur_;
+    float next_blink_ = 0, blink_t_ = -1, next_glance_ = 0, gx_ = 0, gy_ = 0;
+    float idle_since_ = 0, reaction_until_ = 0;
+    int last_state_ = -1;
+    uint32_t seen_jobs_ = 0;
+    MitraMotion::End reaction_ = MitraMotion::End::None;
+    bool hidden_ = false;
+
+    static float Now() { return esp_timer_get_time() / 1e6f; }
+    static float Rand(float a, float b) { return a + (b - a) * (esp_random() % 10000) / 10000.0f; }
+    static float Ease(float c, float t, float k) { return c + (t - c) * k; }
+
+    // ---------------- what the face should be now ----------------
+    void Expression(const std::string& e, Face& f) {
+        auto both = [&](auto fn) { fn(f.l); fn(f.r); };
+        if (e == "happy" || e == "laughing" || e == "funny" || e == "relaxed" || e == "delicious" || e == "confident" ||
+            e == "cool") {
+            both([](Eye& y) { y.happy = 1; y.h = EYE_H * 0.9f; });
+            if (e == "laughing" || e == "funny") f.bob = 1.5f;
+        } else if (e == "loving" || e == "kissy") {
+            both([](Eye& y) { y.happy = 1; y.h = EYE_H * 0.9f; });
+            f.cheeks = 1;
+        } else if (e == "sad" || e == "crying") {
+            both([](Eye& y) { y.lid_out = 0.45f; y.lid_in = 0.1f; y.dy = 6; y.h = EYE_H * 0.9f; });
+            if (e == "crying") f.sweat = 1;
+        } else if (e == "angry") {
+            both([](Eye& y) { y.lid_in = 0.45f; y.lid_out = 0.1f; y.h = EYE_H * 0.9f; });
+        } else if (e == "surprised" || e == "shocked") {
+            both([](Eye& y) { y.w = EYE_W * 1.15f; y.h = EYE_H * 1.12f; y.dy = -3; });
+        } else if (e == "thinking") {
+            both([](Eye& y) { y.dx = 10; y.dy = -10; y.lid_in = y.lid_out = 0.15f; y.h = EYE_H * 0.9f; });
+        } else if (e == "confused") {
+            f.l.h = EYE_H * 0.75f; f.l.lid_in = f.l.lid_out = 0.2f;
+            f.r.w = EYE_W * 1.08f; f.r.h = EYE_H * 1.05f;
+        } else if (e == "winking") {
+            f.r.happy = 1; f.r.open = 0.35f; f.l.happy = 1;
+        } else if (e == "embarrassed") {
+            both([](Eye& y) { y.dx = -8; y.dy = 8; y.happy = 1; });
+            f.cheeks = 1;
+        } else if (e == "sleepy") {
+            both([](Eye& y) { y.lid_in = y.lid_out = 0.55f; y.dy = 4; });
+        } else if (e == "silly") {
+            f.l.w = EYE_W * 0.8f; f.l.h = EYE_H * 0.8f; f.r.w = EYE_W * 1.15f; f.r.h = EYE_H * 1.12f;
+        }
+        // neutral and anything unknown (incl. Xiaozhi's alert icons): the plain face
+    }
+
+    void Target(Face& f, float now, int state) {
+        auto& m = MitraMotion::Get();
+        auto both = [&](auto fn) { fn(f.l); fn(f.r); };
+
+        // a drawing just ended: react for 2.5 s
+        MitraMotion::End how;
+        uint32_t jobs = m.Finished(&how);
+        if (jobs != seen_jobs_) {
+            if (seen_jobs_ != 0 || jobs > 0) { reaction_ = how; reaction_until_ = now + 2.5f; }
+            seen_jobs_ = jobs;
+        }
+        std::string emo;
+        float emo_age;
+        {
+            std::lock_guard<std::mutex> l(mu_);
+            emo = emotion_;
+            emo_age = now - emotion_at_;
+        }
+
+        if (now < reaction_until_) {
+            if (reaction_ == MitraMotion::End::Done) {
+                Expression("happy", f);
+                f.bob = 1.2f;
+            } else if (reaction_ == MitraMotion::End::Failed) {
+                float t = 2.5f - (reaction_until_ - now);
+                both([](Eye& y) { y.w = EYE_W * 1.1f; y.h = EYE_H * 1.12f; });
+                f.shake = t < 0.6f ? sinf(t * 40) * 6 * (0.6f - t) / 0.6f : 0;
+                f.sweat = 1;
+            } else {
+                Expression("surprised", f);
+            }
+            return;
+        }
+
+        if (m.Busy()) {                                    // drawing: watch the pen
+            MitraMotion::Pen p = m.GetPen();
+            if (p.valid) {
+                // robot x + = the robot's right = the child's left = screen left; near the robot (y 192) = look down
+                float gx = -std::fmax(-1.f, std::fmin(1.f, p.x / 105.f)) * 14;
+                float gy = 14 - std::fmax(0.f, std::fmin(1.f, (p.y - 192) / 144.f)) * 12;
+                both([&](Eye& y) { y.dx = gx; y.dy = gy; });
+            } else {
+                both([](Eye& y) { y.dy = 10; });
+            }
+            both([](Eye& y) { y.lid_in = y.lid_out = 0.25f; y.h = EYE_H * 0.85f; });
+            if (state == kDeviceStateSpeaking) f.bob = 0.6f;
+            return;
+        }
+
+        switch (state) {
+            case kDeviceStateListening:
+                both([](Eye& y) { y.w = EYE_W * 1.05f; y.h = EYE_H * 1.07f; y.dy = -2; });
+                break;
+            case kDeviceStateSpeaking:
+                Expression(emo, f);
+                f.bob = std::fmax(f.bob, 0.8f);
+                break;
+            case kDeviceStateConnecting:
+                Expression("thinking", f);
+                break;
+            default: {                                     // idle / starting: calm, looks around, sleepy after 3 min
+                if (state == kDeviceStateIdle && emo_age < 4 && emo != "neutral") Expression(emo, f);
+                if (now > next_glance_) {
+                    bool centre = Rand(0, 1) < 0.4f;
+                    gx_ = centre ? 0 : Rand(-10, 10);
+                    gy_ = centre ? 0 : Rand(-5, 6);
+                    next_glance_ = now + Rand(1.5f, 4.0f);
+                }
+                both([&](Eye& y) { y.dx += gx_; y.dy += gy_; });
+                if (state == kDeviceStateIdle && now - idle_since_ > 180) Expression("sleepy", f);
+                break;
+            }
+        }
+    }
+
+    // ---------------- one frame ----------------
+    void Frame() {
+        if (!canvas_) return;
+        float now = Now();
+        int state = Application::GetInstance().GetDeviceState();
+        if (state != last_state_) { last_state_ = state; idle_since_ = now; }
+        float text_until;
+        { std::lock_guard<std::mutex> l(mu_); text_until = text_until_; }
+        bool hide = state == kDeviceStateWifiConfiguring || state == kDeviceStateActivating ||
+                    state == kDeviceStateUpgrading || state == kDeviceStateFatalError ||
+                    state == kDeviceStateAudioTesting || now < text_until;
+        if (hide != hidden_) {
+            hidden_ = hide;
+            if (hide) lv_obj_add_flag(canvas_, LV_OBJ_FLAG_HIDDEN);
+            else lv_obj_remove_flag(canvas_, LV_OBJ_FLAG_HIDDEN);
+        }
+        if (hide) return;
+
+        Face t;
+        Target(t, now, state);
+        // ease toward the target (~0.25 per frame at 20 fps: a smooth glance in ~0.2 s)
+        auto ease = [](Eye& c, const Eye& g) {
+            const float k = 0.25f;
+            c.w = Ease(c.w, g.w, k); c.h = Ease(c.h, g.h, k); c.dx = Ease(c.dx, g.dx, k); c.dy = Ease(c.dy, g.dy, k);
+            c.lid_in = Ease(c.lid_in, g.lid_in, k); c.lid_out = Ease(c.lid_out, g.lid_out, k);
+            c.happy = Ease(c.happy, g.happy, 0.35f); c.open = Ease(c.open, g.open, 0.35f);
+        };
+        ease(cur_.l, t.l);
+        ease(cur_.r, t.r);
+        cur_.cheeks = Ease(cur_.cheeks, t.cheeks, 0.2f);
+        cur_.bob = t.bob;
+        cur_.shake = t.shake;
+        cur_.sweat = t.sweat;
+
+        // blink every 2-5 s (not while smiling: the eye is already an arc)
+        float blink = 1;
+        if (blink_t_ < 0 && now > next_blink_ && cur_.l.happy < 0.5f) blink_t_ = now;
+        if (blink_t_ >= 0) {
+            float b = (now - blink_t_) / 0.25f;            // 0.25 s: close + open
+            if (b >= 1) { blink_t_ = -1; next_blink_ = now + Rand(2.0f, 5.0f); }
+            else blink = std::fabs(1 - 2 * b) * 0.95f + 0.05f;
+        }
+
+        memset(buf_, 0, W * H * 2);
+        float bob = cur_.bob > 0 ? -std::fabs(sinf(now * 7)) * 3 * cur_.bob : 0;
+        DrawEye(CX_L, CY + bob, cur_.l, blink, true);
+        DrawEye(CX_R, CY + bob, cur_.r, blink, false);
+        if (cur_.cheeks > 0.3f) {
+            RoundRect(CX_L - 12 + (int)cur_.l.dx, CY + 26 + (int)cur_.l.dy, 24, 6, 3, PINK);
+            RoundRect(CX_R - 12 + (int)cur_.r.dx, CY + 26 + (int)cur_.r.dy, 24, 6, 3, PINK);
+        }
+        if (cur_.sweat > 0.5f) {
+            int y = CY - 26 + (int)fmodf(now * 14, 30);
+            Circle(CX_R + 30, y, 4, CYAN);
+            for (int k = 1; k <= 8; k++) Rect(CX_R + 30 - (8 - k) / 2, y - 4 - k, 8 - k + 1, 1, CYAN);   // drop tip
+        }
+        lv_obj_invalidate(canvas_);
+    }
+
+    void DrawEye(int cx, float cy, const Eye& e, float blink, bool left) {
+        float open = std::fmin(e.open, blink);
+        float hf = std::fmax(3.f, e.h * open);
+        int w = (int)e.w, ih = (int)hf;
+        int x0 = cx + (int)(e.dx + cur_.shake) - w / 2, y0 = (int)(cy + e.dy) - ih / 2;
+        RoundRect(x0, y0, w, ih, std::min(w, ih) / 2, WHITE);
+        // top lid: black above a line from the inner corner (toward the face centre) to the outer one
+        if (e.lid_in > 0.01f || e.lid_out > 0.01f) {
+            for (int x = x0 - 2; x < x0 + w + 2; x++) {
+                float u = (float)(x - x0) / w;              // 0 = the eye's left edge on screen
+                float inner = left ? u : 1 - u;             // 1 = the inner corner
+                float cover = e.lid_out + (e.lid_in - e.lid_out) * inner;
+                Rect(x, y0 - 4, 1, (int)(cover * ih) + 4, BLACK);
+            }
+        }
+        if (e.happy > 0.5f) {                               // smiling eye: cut the bottom away with a big circle
+            int R = (int)(w * 0.8f);
+            Circle(x0 + w / 2, y0 + (int)(ih * 0.4f) + R, R, BLACK);
+        }
+    }
+
+    // ---------------- tiny rasterizer (RGB565, clipped) ----------------
+    void Rect(int x, int y, int w, int h, uint16_t c) {
+        int x1 = std::min(W, x + w), y1 = std::min(H, y + h);
+        x = std::max(0, x); y = std::max(0, y);
+        for (int yy = y; yy < y1; yy++)
+            for (int xx = x; xx < x1; xx++) buf_[yy * W + xx] = c;
+    }
+    void RoundRect(int x, int y, int w, int h, int r, uint16_t c) {
+        r = std::min(r, std::min(w, h) / 2);
+        for (int j = 0; j < h; j++) {
+            int inset = 0;
+            float dy = j < r ? r - j - 0.5f : (j >= h - r ? j - (h - r) + 0.5f : 0);
+            if (dy > 0) inset = r - (int)std::sqrt(std::fmax(0.f, r * r - dy * dy));
+            Rect(x + inset, y + j, w - 2 * inset, 1, c);
+        }
+    }
+    void Circle(int cx, int cy, int r, uint16_t c) {
+        for (int j = -r; j <= r; j++) {
+            int s = (int)std::sqrt((float)(r * r - j * j));
+            Rect(cx - s, cy + j, 2 * s + 1, 1, c);
+        }
+    }
+};
