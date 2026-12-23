@@ -92,7 +92,16 @@ not edit it; this fork is the source of truth.
 `MitraByj/head/server` – xiaozhi-esp32-server in Docker (`docker compose up -d`, container `mitra-voice-server`),
 ports 8000 (websocket) and 8003 (OTA / vision). ASR **local Whisper turbo** (default since 2026-12-09, children's
 audio stays on the PC: `head/server/local_whisper/start.bat` MUST be running, port 19000 (9000 could be taken by Windows for other programs); Groq still in the config for
-adult A/B), LLM gemma4 via Ollama (think off), TTS EdgeTTS en-IN. The ASR text is cleaned before the LLM
+adult A/B; beam 1 since 2026-12-23, same words, ~4x faster worst case; a tiny job every 20 s keeps it warm), LLM gemma4 via
+Ollama (think off), TTS **local Kokoro-82M** (since 2026-12-23, `head/server/local_tts/start.bat`, port 19002, GPU,
+voice `hf_alpha` = Indian female; config entry `LocalKokoro` MUST keep `language: English` or Kira answers in Chinese;
+EdgeTTS kept as fallback). Both `start.bat` files restart their server if it crashes. Server VAD end of speech 500 ms
+(was upstream 200: split "draw a ... cat" in two). Per-stage reply log `MitraTurn: end->asr | asr->llm | llm->tts_in
+| tts_in->audio | total` (`docker logs`). Gemma's window is 4096 tokens and its rules + 16 tools take ~3000: the
+history is trimmed in steps (`patched/dialogue.py`, keeps the last ~4-7 exchanges); no clock time in the prompt
+(it changed the prompt every minute = full re-read, ~2 s). 2nd 30 min session 2026-12-23: 0 resets, heap flat, server
+reply median 1.4 s. PC: Windows "Best performance" + charger (Balanced halved the CPU and doubled every stage), no
+sleep while Mitra runs (a standby reset the GPU: Whisper, gemma and Kokoro all failed at once). The ASR text is cleaned before the LLM
 (`providers/asr/mitra_text.py`: wake word removed, lone letter / number -> "Write X"; since 2026-12-23 also: Kira's own
 words heard back = dropped (echo filter), one unclear word while Kira speaks = "Stop", "Nein" -> nine, "think ... rhyme" ->
 sing, Whisper hallucinations ("Thank you" x n, faint clips) dropped; server ASR minimum 0.72 s in `patched/asr_base.py`). Lessons: `head/server/lesson/`
