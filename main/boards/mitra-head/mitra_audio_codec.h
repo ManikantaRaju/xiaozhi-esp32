@@ -11,6 +11,12 @@
 #include <mutex>
 #include <cstring>
 #include <algorithm>
+#include <cmath>
+#include <cstdlib>
+#include <esp_heap_caps.h>
+#include <esp_log.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
 
 class MitraAudioCodec : public NoAudioCodecDuplex {
 public:
@@ -61,6 +67,11 @@ protected:
         for (int i = 0; i < frames; i++) {
             dest[2 * i] = i < got ? mic_[i] : 0;
             dest[2 * i + 1] = read_ < write_ ? ref_[read_++] : 0;     // what the speaker played (silence if nothing)
+            if (cap_n_ < kCapLen) {                                     // echo-delay measurement (see Measure)
+                cap_mic_[cap_n_] = dest[2 * i];
+                cap_ref_[cap_n_] = dest[2 * i + 1];
+                if (++cap_n_ == kCapLen && measure_task_) xTaskNotifyGive(measure_task_);
+            }
         }
         if (read_ == write_) read_ = write_ = 0;
         return samples;
@@ -78,6 +89,7 @@ protected:
                 size_t d = (size_t)MITRA_AEC_REF_DELAY_MS * output_sample_rate_ / 1000;
                 std::fill(ref_.begin(), ref_.begin() + d, 0);
                 write_ = d;
+                if (measures_left_ > 0 && cap_n_ >= kCapLen && !measuring_) { measures_left_--; cap_n_ = 0; }  // start a capture
             }
             if ((size_t)samples > ref_.size() / 2) { data += samples - ref_.size() / 2; samples = ref_.size() / 2; }
             if (write_ - read_ + samples > ref_.size()) read_ = write_ + samples - ref_.size();   // keep the newest
@@ -93,6 +105,72 @@ protected:
     }
 
 private:
+    // ---- echo-delay measurement (2026-12-23). MITRA_AEC_REF_DELAY_MS was ASSUMED (80 ms) and Kira's voice got past the
+    // AEC at full level. At the start of the first kMeasures playbacks after boot, 2 s of the raw mic (before the AEC)
+    // and of the reference handed to the AEC are kept; a low-priority task finds the lag where they match best and logs
+    //   MitraAEC: echo arrives +X ms after the reference (corr c) -> set MITRA_AEC_REF_DELAY_MS to about Y
+    // X > 0: the reference is early (raise the delay); X < 0: late. The AEC tolerates a few ms either way.
+    static constexpr int kCapLen = AUDIO_INPUT_SAMPLE_RATE * 2;
+    static constexpr int kMeasures = 8;
+    int16_t* cap_mic_ = nullptr;
+    int16_t* cap_ref_ = nullptr;
+    int cap_n_ = kCapLen;                    // == kCapLen: not capturing (only touched under mutex_)
+    int measures_left_ = 0;
+    volatile bool measuring_ = false;
+    TaskHandle_t measure_task_ = nullptr;
+
+public:
+    void StartEchoMeasure() {
+        if (!input_reference_ || measure_task_) return;
+        cap_mic_ = (int16_t*)heap_caps_malloc(kCapLen * sizeof(int16_t), MALLOC_CAP_SPIRAM);
+        cap_ref_ = (int16_t*)heap_caps_malloc(kCapLen * sizeof(int16_t), MALLOC_CAP_SPIRAM);
+        if (!cap_mic_ || !cap_ref_) return;
+        measures_left_ = kMeasures;
+        xTaskCreatePinnedToCore([](void* p) { ((MitraAudioCodec*)p)->MeasureLoop(); }, "mitra_aec", 4096, this, 1,
+                                &measure_task_, 1);
+    }
+
+private:
+    void MeasureLoop() {
+        static constexpr int D = 4;                              // 16 kHz -> 4 kHz (1 lag step = 0.25 ms)
+        static constexpr int N = kCapLen / D;
+        static constexpr int LMIN = -200 * 4, LMAX = 250 * 4;    // lags tried: -200 .. +250 ms
+        float* m = (float*)heap_caps_malloc(N * sizeof(float), MALLOC_CAP_SPIRAM);
+        float* r = (float*)heap_caps_malloc(N * sizeof(float), MALLOC_CAP_SPIRAM);
+        if (!m || !r) { vTaskDelete(nullptr); return; }
+        while (true) {
+            ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+            measuring_ = true;
+            float er = 0, em = 0;
+            for (int i = 0; i < N; i++) {
+                float a = 0, b = 0;
+                for (int k = 0; k < D; k++) { a += cap_mic_[i * D + k]; b += cap_ref_[i * D + k]; }
+                m[i] = a / D; r[i] = b / D; em += m[i] * m[i]; er += r[i] * r[i];
+            }
+            float ref_db = 10 * log10f(er / N + 1e-3f) - 90.3f, mic_db = 10 * log10f(em / N + 1e-3f) - 90.3f;
+            if (ref_db < -45) {
+                ESP_LOGI("MitraAEC", "measure skipped: reference too quiet (%.0f dBFS)", ref_db);
+                measuring_ = false;
+                continue;
+            }
+            int best = 0; float bc = -2, second = -2; int best2 = 0;
+            for (int L = LMIN; L <= LMAX; L++) {                  // corr(mic[i + L], ref[i])
+                float s = 0, mm = 0, rr = 0;
+                int i0 = L < 0 ? -L : 0, i1 = L > 0 ? N - L : N;
+                for (int i = i0; i < i1; i++) { float a = m[i + L], b = r[i]; s += a * b; mm += a * a; rr += b * b; }
+                float c = (mm > 0 && rr > 0) ? s / sqrtf(mm * rr) : 0;
+                if (c > bc) { if (abs(L - best) > 8) { second = bc; best2 = best; } bc = c; best = L; }
+                else if (c > second && abs(L - best) > 8) { second = c; best2 = L; }
+                if ((L & 63) == 0) vTaskDelay(1);                   // stay out of everyone's way
+            }
+            float lag_ms = best / 4.0f;
+            ESP_LOGI("MitraAEC", "echo arrives %+.1f ms after the reference (corr %.2f, next peak %.2f at %+.1f ms; "
+                     "mic %.0f dBFS, ref %.0f dBFS) -> set MITRA_AEC_REF_DELAY_MS to about %.0f",
+                     lag_ms, bc, second, best2 / 4.0f, mic_db, ref_db, MITRA_AEC_REF_DELAY_MS + lag_ms);
+            measuring_ = false;
+        }
+    }
+
     std::vector<int16_t> ref_, mic_;
     std::vector<int32_t> raw_;
     float hp_a_ = 0, hp_x1_ = 0, hp_y1_ = 0, hp_x2_ = 0, hp_y2_ = 0;

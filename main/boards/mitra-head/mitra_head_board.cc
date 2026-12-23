@@ -13,6 +13,7 @@
 #include "mitra_motion.h"
 #include "mitra_app_link.h"
 #include "mitra_eyes.h"
+#include "mitra_discover.h"
 
 #include <esp_log.h>
 #include <esp_lcd_panel_vendor.h>
@@ -90,10 +91,10 @@ private:
         auto& mcp = McpServer::GetInstance();
         mcp.AddTool("self.mitra.draw_square",
             "Draw a square on the paper with the robot's pen. Use when the child asks for a square. "
-            "x, y = the square's centre in mm in the robot's work area (x -105..105, y 192..336; the middle is x 0, y 264). "
+            "x, y = the square's centre in mm in the robot's work area (x -105..105, y 90..228; the middle is x 0, y 159). "
             "size = side length in mm (10..60). The drawing starts at once and takes a few seconds; tell the child you are drawing it.",
             PropertyList({Property("x", kPropertyTypeInteger, 0, -105, 105),
-                          Property("y", kPropertyTypeInteger, 264, 192, 336),
+                          Property("y", kPropertyTypeInteger, 159, 90, 228),
                           Property("size", kPropertyTypeInteger, 40, 10, 60)}),
             [](const PropertyList& p) -> ToolResult {
                 float x = p["x"].value<int>(), y = p["y"].value<int>(), s = p["size"].value<int>(), h = s / 2;
@@ -106,18 +107,25 @@ private:
 
         mcp.AddTool("self.mitra.write_text",
             "Write letters and/or numbers on the paper with the robot's pen, in capital letters, in the order and direction "
-            "children learn them. Use for 'write A', 'write my name', 'write 123'. text = up to 10 letters, digits or spaces. "
-            "size = letter height in mm (10..60, 30 is good). Starts at once; tell the child what you are writing.",
+            "children learn them. Use for 'write A', 'write my name', 'write 123'. text = up to 12 letters, digits or spaces. "
+            "size = letter height in mm (10..60, 30 is good). style = 'solid' (default) or 'dotted': dots along the "
+            "letters for the child to trace over with a pencil (use when the child wants to practise writing it). "
+            "Starts at once; tell the child what you are writing.",
             PropertyList({Property("text", kPropertyTypeString),
-                          Property("size", kPropertyTypeInteger, 30, 10, 60)}),
+                          Property("size", kPropertyTypeInteger, 30, 10, 60),
+                          Property("style", kPropertyTypeString, std::string("solid"))}),
             [](const PropertyList& p) -> ToolResult {
                 std::string t = p["text"].value<std::string>();
                 int size = p["size"].value<int>();
-                if (t.empty() || t.size() > 10) return std::unexpected("text must be 1 to 10 characters");
+                std::string style = p["style"].value<std::string>();
+                for (auto& c : style) c = (char)tolower(c);
+                bool dotted = style.find("dot") != std::string::npos || style.find("trace") != std::string::npos;
+                if (t.empty() || t.size() > 12) return std::unexpected("text must be 1 to 12 characters");
                 std::vector<std::string> lines;
                 std::string err;
-                if (!MitraMotion::PlanText(t, size, lines, err)) return std::unexpected(err);
-                return StartJob(std::move(lines), "writing " + t, "Writing " + t + " now.");
+                if (!MitraMotion::PlanText(t, size, lines, err, dotted)) return std::unexpected(err);
+                return StartJob(std::move(lines), (dotted ? "dotting " : "writing ") + t,
+                                dotted ? "Writing " + t + " in dots for you to trace." : "Writing " + t + " now.");
             });
 
         mcp.AddTool("self.mitra.draw_picture",
@@ -176,6 +184,22 @@ private:
                 if (!m.Connected()) s += "; the drawing arm is not answering";
                 return s;
             });
+
+        // The backlight is wired to 3V3 (config.h): no real dimming. This dims what is drawn (eyes, subtitles), saved.
+        mcp.AddTool("self.screen.set_brightness",
+            "Make Mitra's screen (the eyes) dimmer or brighter, 10 to 100 percent (100 = brightest). Use when asked to "
+            "dim or brighten the screen or the eyes. 'A bit dimmer' = about 20 less than now.",
+            PropertyList({Property("brightness", kPropertyTypeInteger, 0, 100)}),    // below 10 -> 10 (no error)
+            [this](const PropertyList& p) -> ToolResult {
+                auto* eyes = static_cast<MitraEyesDisplay*>(display_);
+                int was = eyes->Brightness();
+                eyes->SetBrightness(p["brightness"].value<int>());
+                return "Screen brightness " + std::to_string(eyes->Brightness()) + "% (was " + std::to_string(was) + "%)";
+            });
+        mcp.AddTool("self.screen.get_brightness", "How bright Mitra's screen (the eyes) is now, in percent.",
+            PropertyList(), [this](const PropertyList&) -> ToolResult {
+                return std::to_string(static_cast<MitraEyesDisplay*>(display_)->Brightness()) + "%";
+            });
     }
 
 public:
@@ -183,6 +207,7 @@ public:
         InitializeSpi();
         InitializeLcdDisplay();
         InitializeButtons();
+        MitraDiscover::Start();            // find the voice server's PC by UDP broadcast when Wi-Fi is up
         MitraMotion::Get().Start();
         MitraAppLink::Get().Start();       // RoboSketch app over BLE (moved here from the motion board)
         InitializeTools();
@@ -196,6 +221,8 @@ public:
     virtual AudioCodec* GetAudioCodec() override {
         static MitraAudioCodec audio_codec(AUDIO_INPUT_SAMPLE_RATE, AUDIO_OUTPUT_SAMPLE_RATE, AUDIO_I2S_GPIO_BCLK,
                                            AUDIO_I2S_GPIO_WS, AUDIO_I2S_GPIO_DOUT, AUDIO_I2S_GPIO_DIN, MITRA_SOFT_AEC);
+        static bool measure_started = (audio_codec.StartEchoMeasure(), true);   // logs "MitraAEC: echo arrives ..."
+        (void)measure_started;
         return &audio_codec;
     }
 

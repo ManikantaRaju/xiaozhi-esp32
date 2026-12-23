@@ -18,13 +18,18 @@
 // its reference channel (as the ESP32-S3-BOX-Lite does). 0 = off (mic only).
 #define MITRA_SOFT_AEC 1
 // The software reference is delayed by this much when playback starts (I2S DMA queue ~90 ms + air) so it lines up with
-// the echo in the mic. ASSUMED 80 ms (from the DMA queue size); tune if Mitra still hears itself.
-#define MITRA_AEC_REF_DELAY_MS 80
+// the echo in the mic. MEASURED 2026-12-23 (MitraAEC log, mitra_audio_codec.h): with 80 ms the echo came 57-62 ms
+// BEFORE the reference (5 playbacks, corr 0.33-0.82), so the AEC could not cancel anything and Kira's voice reached the
+// server at full level. Real delay ~20 ms; 15 = a few ms early on purpose (the AEC filter needs the echo after its
+// reference). The measurement still runs for the first 8 playbacks after boot: it should now say about +5 ms.
+#define MITRA_AEC_REF_DELAY_MS 15
 
 // Mic: 2 x one-pole high-pass at MITRA_MIC_HP_HZ, then x MITRA_MIC_GAIN on the 16-bit sample (as the user's Groq
 // speech-to-text test sketch on the same mic, which recognised far better).
+// 2026-12-23: x8 -> x2. With x8 the server saw every sound at peak 0 dBFS / rms -3..-10 dBFS (clipped): Kira's own
+// voice got past the AEC (AEC is linear, clipping breaks it) and played phrases scored low on the server VAD.
 #define MITRA_MIC_HP_HZ 120
-#define MITRA_MIC_GAIN  8
+#define MITRA_MIC_GAIN  2
 
 #define BUILTIN_LED_GPIO        GPIO_NUM_48
 #define BOOT_BUTTON_GPIO        GPIO_NUM_0

@@ -12,6 +12,7 @@
 #include <freertos/task.h>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <vector>
 #include <deque>
 #include <cstring>
@@ -21,15 +22,36 @@
 #include <cmath>
 #include <algorithm>
 #include <esp_timer.h>
+#include <esp_heap_caps.h>
+
+// Drawing lines live in PSRAM. Each line is a small string (< 1 KB), and this build puts every allocation <= 1 KB in
+// internal RAM (CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=1024): a 207-line server drawing ("three apples", 2026-12-15) took
+// the head's free internal RAM down to 228 bytes. Wi-Fi, audio and LVGL need that RAM.
+template <class T>
+struct MitraPsramAlloc {
+    using value_type = T;
+    MitraPsramAlloc() = default;
+    template <class U> MitraPsramAlloc(const MitraPsramAlloc<U>&) {}
+    T* allocate(size_t n) {
+        void* p = heap_caps_malloc(n * sizeof(T), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (!p) p = heap_caps_malloc(n * sizeof(T), MALLOC_CAP_8BIT);    // no PSRAM left: internal, as before
+        if (!p) abort();                                                  // (no C++ exceptions in this build)
+        return static_cast<T*>(p);
+    }
+    void deallocate(T* p, size_t) { heap_caps_free(p); }
+    template <class U> bool operator==(const MitraPsramAlloc<U>&) const { return true; }
+    template <class U> bool operator!=(const MitraPsramAlloc<U>&) const { return false; }
+};
+using MitraLine = std::basic_string<char, std::char_traits<char>, MitraPsramAlloc<char>>;
 
 #include "config.h"
 #include "mitra_glyphs.h"
 
 class MitraMotion {
 public:
-    // A5 zone, robot coordinates (mm). y0 = the v8 robot's own near limit (clip).
-    static constexpr float ZX0 = -105, ZX1 = 105, ZY0 = 192, ZY1 = 336;
-    static constexpr float CX = 0, CY = 264;
+    // A5 zone, robot coordinates (mm) = the motion board's AREA. v9 arms (2026-12-17): y 89.5..228 (v8 was 192..336).
+    static constexpr float ZX0 = -105, ZX1 = 105, ZY0 = 89.5f, ZY1 = 228;
+    static constexpr float CX = 0, CY = 158.75f;
     static constexpr int MAX_PTS = 16;
 
     static MitraMotion& Get() { static MitraMotion m; return m; }
@@ -62,7 +84,12 @@ public:
 
     // (x, y) = the glyph's bottom-left AS THE CHILD SEES IT (robot coordinates): the child sits opposite the robot,
     // so the child's right = robot -x and the child's up = robot -y.
-    static bool PlanGlyph(const std::string& name, float x, float y, float size, std::vector<std::string>& out, std::string& err) {
+    // dotted = DOTS lines (link v2 + DOTS, 2026-12-09): dots every DotMm(size) along each stroke, in the same stroke
+    // order and direction, for the child to trace over. Otherwise STROKE + CONT lines.
+    static float DotMm(float size) { return std::max(3.0f, 0.13f * size); }
+
+    static bool PlanGlyph(const std::string& name, float x, float y, float size, std::vector<std::string>& out, std::string& err,
+                          bool dotted = false) {
         auto g = Find(name);
         if (!g) { err = "no stroke shape for '" + name + "'"; return false; }
         const int16_t* d = g->data;
@@ -76,6 +103,19 @@ public:
         }
         p = d;
         char buf[24];
+        if (dotted) {
+            for (int s = 0; s < ns; s++) {
+                int n = *p++;
+                std::vector<float> pts;
+                for (int i = 0; i < n; i++) {
+                    pts.push_back(x - p[2 * i] / 1000.0f * size);
+                    pts.push_back(y - p[2 * i + 1] / 1000.0f * size);
+                }
+                DotsLines(pts, DotMm(size), out);
+                p += 2 * n;
+            }
+            return true;
+        }
         for (int s = 0; s < ns; s++) {
             int n = *p++;
             int start = 0;
@@ -97,6 +137,41 @@ public:
         return true;
     }
 
+    // one stroke (x, y pairs) -> dots every `step` mm along it (its start, then by arc length; its end if the last
+    // gap is more than half a step), skipping a dot that lands on an earlier one (closed shapes run over their
+    // start) -> DOTS lines of <= MAX_PTS points
+    static void DotsLines(const std::vector<float>& pts, float step, std::vector<std::string>& out) {
+        std::vector<float> dots;
+        auto add = [&](float px, float py) {
+            for (size_t k = 0; k < dots.size(); k += 2)
+                if (std::hypot(dots[k] - px, dots[k + 1] - py) < 0.5f * step) return;
+            dots.push_back(px);
+            dots.push_back(py);
+        };
+        if (pts.size() < 2) return;
+        add(pts[0], pts[1]);
+        float carry = 0;                      // distance walked since the last dot
+        for (size_t i = 2; i + 1 < pts.size(); i += 2) {
+            float x0 = pts[i - 2], y0 = pts[i - 1], dx = pts[i] - x0, dy = pts[i + 1] - y0;
+            float len = std::hypot(dx, dy), t = step - carry;
+            while (t <= len) {
+                add(x0 + dx * t / len, y0 + dy * t / len);
+                t += step;
+            }
+            carry = len - (t - step);
+        }
+        if (carry > 0.5f * step) add(pts[pts.size() - 2], pts.back());
+        char buf[24];
+        for (size_t k = 0; k < dots.size(); k += 2 * MAX_PTS) {
+            std::string line = "DOTS";
+            for (size_t j = k; j < std::min(dots.size(), k + 2 * MAX_PTS); j += 2) {
+                snprintf(buf, sizeof(buf), " %.1f %.1f", dots[j], dots[j + 1]);
+                line += buf;
+            }
+            out.push_back(line);
+        }
+    }
+
     static float TextWidth(const std::string& t, float size) {
         float gap = 0.25f * size, w = 0;
         for (size_t i = 0; i < t.size(); i++) {
@@ -107,14 +182,15 @@ public:
     }
 
     // centred on the zone centre, laid out left to right for the child
-    static bool PlanText(const std::string& text, float size, std::vector<std::string>& out, std::string& err) {
+    static bool PlanText(const std::string& text, float size, std::vector<std::string>& out, std::string& err,
+                         bool dotted = false) {
         for (char c : text)
             if (c != ' ' && !Find(std::string(1, (char)toupper(c)))) { err = std::string("I can only write letters and numbers, not '") + c + "'"; return false; }
         float x = CX + TextWidth(text, size) / 2, y = CY + size / 2, gap = 0.25f * size;
         for (char c : text) {
             if (c == ' ') { x -= 0.5f * size + gap; continue; }
             std::string one(1, (char)toupper(c));
-            if (!PlanGlyph(one, x, y, size, out, err)) { err = "the text is too long for the paper at this size"; return false; }
+            if (!PlanGlyph(one, x, y, size, out, err, dotted)) { err = "the text is too long for the paper at this size"; return false; }
             x -= Width(one, size) + gap;
         }
         return true;
@@ -125,7 +201,7 @@ public:
     std::string Submit(std::vector<std::string> lines, const std::string& what) {
         std::lock_guard<std::mutex> lock(mutex_);
         if (!job_.empty() || running_ || open_) return "busy: still drawing " + what_;
-        job_.assign(lines.begin(), lines.end());
+        for (auto& l : lines) job_.emplace_back(l.data(), l.size());
         what_ = what;
         result_ = "";
         return "";
@@ -148,7 +224,7 @@ public:
             {
                 std::lock_guard<std::mutex> lock(mutex_);
                 if (!open_) { why = result_.empty() ? "stopped" : result_; return false; }
-                if (job_.size() < STREAM_MAX) { job_.push_back(line); return true; }
+                if (job_.size() < STREAM_MAX) { job_.emplace_back(line.data(), line.size()); return true; }
             }
             vTaskDelay(pdMS_TO_TICKS(10));
         }
@@ -171,24 +247,62 @@ public:
         size_t pos = 0;
         while (pos < text.size()) {
             size_t nl = text.find('\n', pos);
-            std::string ln = text.substr(pos, nl == std::string::npos ? std::string::npos : nl - pos);
+            size_t end = nl == std::string::npos ? text.size() : nl;
+            size_t b = pos;
             pos = nl == std::string::npos ? text.size() : nl + 1;
-            while (!ln.empty() && (ln.back() == '\r' || ln.back() == ' ')) ln.pop_back();
-            if (ln.empty()) continue;
-            if (ln.rfind("STROKE ", 0) != 0 && ln.rfind("CONT ", 0) != 0 && ln.rfind("SPEED ", 0) != 0 &&
-                ln.rfind("MOVE ", 0) != 0 && ln != "PEN UP" && ln != "PEN DOWN" && ln != "PARK")
-                return "not a drawing line: " + ln.substr(0, 20);
-            staged_.push_back(ln);
+            while (end > b && (text[end - 1] == '\r' || text[end - 1] == ' ')) end--;
+            if (end == b) continue;
+            std::string_view ln(text.data() + b, end - b);
+            auto starts = [&](const char* p) { return ln.substr(0, strlen(p)) == p; };
+            if (!starts("STROKE ") && !starts("CONT ") && !starts("SPEED ") && !starts("DOTS ") && !starts("MOVE ") &&
+                ln != "PEN UP" && ln != "PEN DOWN" && ln != "PARK") {
+                std::lock_guard<std::mutex> lock(mutex_);
+                staged_.clear();
+                return "not a drawing line: " + std::string(ln.substr(0, 20));
+            }
+            std::lock_guard<std::mutex> lock(mutex_);
+            staged_.emplace_back(ln.data(), ln.size());       // PSRAM (MitraLine)
         }
+        std::lock_guard<std::mutex> lock(mutex_);
         if (count) *count = staged_.size();
         if (!last) return "";
-        std::vector<std::string> job;
-        job.swap(staged_);
-        if (job.empty()) return "the drawing is empty";
-        return Submit(std::move(job), what);
+        if (staged_.empty()) return "the drawing is empty";
+        if (!job_.empty() || running_ || open_) { staged_.clear(); return "busy: still drawing " + what_; }
+        job_.swap(staged_);                                    // hand over without a second copy
+        staged_.clear();
+        what_ = what;
+        result_ = "";
+        return "";
     }
 
     void Stop() { stop_ = true; }
+
+    // What the child said (speech recognition text) is just "stop": "Stop!", "Hey Kira, stop it", "Mitra stop please".
+    // The head then stops at once without waiting for the LLM (it missed "Hey Kira, stop" in ~1 of 3 test runs,
+    // 2026-12-09). Only short utterances made of these words, so "don't stop" or "stop drawing the sun and draw a cat"
+    // are left to the LLM.
+    static bool IsStopCommand(const std::string& text) {
+        static const char* kOk[] = {"stop", "it", "please", "now", "hey", "kira", "keira", "hekira", "heykira", "mitra",
+                                    "okay", "ok", "drawing", "the", "robot", "no", "can", "you"};
+        std::string w;
+        int words = 0;
+        bool stop = false, ok = true;
+        auto end_word = [&]() {
+            if (w.empty()) return;
+            words++;
+            if (w == "stop" || w == "stopp" || w == "stopped") stop = true;
+            bool known = w == "stopp" || w == "stopped";
+            for (auto k : kOk) known = known || w == k;
+            ok = ok && known;
+            w.clear();
+        };
+        for (char c : text) {
+            if (isalpha((unsigned char)c)) w += (char)tolower((unsigned char)c);
+            else if (c != '\'') end_word();
+        }
+        end_word();
+        return stop && ok && words <= 5;
+    }
     bool Busy() { std::lock_guard<std::mutex> lock(mutex_); return running_ || !job_.empty() || open_; }
     std::string Result() { std::lock_guard<std::mutex> lock(mutex_); return result_; }
     bool Connected() const { return connected_; }
@@ -203,9 +317,10 @@ public:
 private:
     static constexpr const char* TAG = "MitraMotion";
     std::mutex mutex_;
-    std::deque<std::string> job_;         // lines waiting for the link task (a whole job, or an open stream)
+    using Lines = std::deque<MitraLine, MitraPsramAlloc<MitraLine>>;   // all in PSRAM (see MitraPsramAlloc)
+    Lines job_;                           // lines waiting for the link task (a whole job, or an open stream)
     bool open_ = false;                   // stream job: more lines may come
-    std::vector<std::string> staged_;     // a server drawing while its parts arrive
+    Lines staged_;                        // a server drawing while its parts arrive
     std::string what_, result_;
     bool running_ = false;
     volatile bool stop_ = false, connected_ = false;
@@ -237,8 +352,11 @@ private:
     // one line from the C6 (non-blocking, waits up to ms)
     bool ReadLine(int ms) {
         uint8_t c;
-        while (uart_read_bytes(MITRA_LINK_UART, &c, 1, pdMS_TO_TICKS(ms)) == 1) {
-            ms = 0;
+        // wait at least one tick: with the 100 Hz tick, pdMS_TO_TICKS(5) is 0, and the job loop spun without a pause at
+        // priority 4 on core 0 (task watchdog "IDLE0" during every drawing, 2026-12-15)
+        TickType_t wait = ms > 0 ? std::max<TickType_t>(1, pdMS_TO_TICKS(ms)) : 0;
+        while (uart_read_bytes(MITRA_LINK_UART, &c, 1, wait) == 1) {
+            wait = 0;
             if (c == '\r') continue;
             if (c == '\n') {
                 line_[len_] = 0;
@@ -291,7 +409,7 @@ private:
         std::lock_guard<std::mutex> lock(mutex_);
         *done = job_.empty() && !open_;
         if (job_.empty()) return false;
-        line = std::move(job_.front());
+        line.assign(job_.front().data(), job_.front().size());
         job_.pop_front();
         return true;
     }

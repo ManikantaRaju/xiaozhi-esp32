@@ -65,8 +65,11 @@ static void test_long_stroke_pieces() {
         snprintf(b, sizeof(b), "G1 X%.2f Y%.2f", 10 + i * 0.5, 40 + 20 * sinf(i * 0.2f));
         lines.push_back(b);
     }
-    lines.push_back("M5");
-    lines.push_back("M2");
+    assert(a.run(lines) == (int)lines.size());
+    assert(a.motion.empty());                             // nothing goes out before the pen is up (no lifts mid-line)
+    lines = {"M5"};
+    assert(a.run(lines) == 1 && a.motion.size() == 7);    // then the whole stroke at once: 101 points / 16
+    lines = {"M2"};
     assert(a.run(lines) == (int)lines.size());
     int st = 0, ct = 0;
     for (auto& m : a.motion) {
@@ -86,20 +89,24 @@ static void test_long_stroke_pieces() {
 
 static void test_skip_and_cut() {
     App a;
-    // stroke 1 starts off the paper (X -20): skipped; stroke 2 leaves the paper (X 250 > 210): cut short; stroke 3 ok
+    // robot x = 105 - X (paper 210 wide). Stroke 1 starts off the paper (X -20) and comes on: drawn from the edge
+    // (X 0). Stroke 2 leaves (X 250 > 210) and comes back: pen up at the edge X 210, down at the edge again
+    // (X 210, Y 14 on the line (250,10)-(150,20)). Stroke 3 stays on the paper. Stroke 4 is all off: skipped.
     std::vector<std::string> lines = {"G0 X-20 Y10", "M3", "G1 X10 Y10", "M5",
                                       "G0 X100 Y10", "M3", "G1 X150 Y10", "G1 X250 Y10", "G1 X150 Y20", "M5",
-                                      "G0 X10 Y100", "M3", "G1 X20 Y100", "M5", "M2"};
+                                      "G0 X10 Y100", "M3", "G1 X20 Y100", "M5",
+                                      "G0 X300 Y50", "M3", "G1 X320 Y50", "M5", "M2"};
     assert(a.run(lines) == (int)lines.size());
-    bool skip = false, cut = false;
-    for (auto& r : a.replies) {
-        skip |= r.rfind("[MSG:stroke 1 skipped", 0) == 0;
-        cut |= r.rfind("[MSG:stroke 2 cut short", 0) == 0;
-    }
-    assert(skip && cut);
+    int msgs = 0;
+    for (auto& r : a.replies) msgs += r.rfind("[MSG:stroke ", 0) == 0 && r.find("goes off the paper") != std::string::npos;
+    assert(msgs == 3);                                    // once per stroke that goes off (1, 2, 4)
     auto s = a.strokes();
-    assert(s.size() == 2 && s[0].size() == 2);            // stroke 2: (100,10) -> (150,10) only
-    assert(a.replies[a.replies.size() - 2] == "[MSG:done 2 drawn 1 skipped]");
+    assert(s.size() == 4);                                // pieces: stroke 1, stroke 2 (two), stroke 3
+    assert(s[0].size() == 2 && near(s[0][0].first, 105) && near(s[0][1].first, 95));
+    assert(s[1].size() == 3 && near(s[1][1].first, -45) && near(s[1][2].first, -105) && near(s[1][2].second, 336 - 10));
+    assert(s[2].size() == 2 && near(s[2][0].first, -105) && near(s[2][0].second, 336 - 14) && near(s[2][1].first, -45));
+    assert(s[3].size() == 2);
+    assert(a.replies[a.replies.size() - 2] == "[MSG:done 3 drawn 1 skipped]");
 }
 
 static void test_motion_failure() {
@@ -107,6 +114,7 @@ static void test_motion_failure() {
     a.run({"G0 X10 Y10", "M3"});
     a.fail = true;
     for (int i = 0; i < 20; i++) a.g.Line("G1 X" + std::to_string(11 + i) + " Y10");
+    a.g.Line("M5");                                        // the stroke goes out now: the failure shows here
     assert(a.replies.back().rfind("error:9", 0) == 0);
     a.g.Line("M2");                                        // the job ends with an error, the next one starts clean
     assert(a.replies.back().rfind("error:9", 0) == 0);
@@ -132,7 +140,25 @@ static void test_misc() {
     assert(a.motion.empty());
 }
 
+// longer than HOLD_PTS: goes out in parts, every point once; a stop while points are held leaves nothing behind
+static void test_hold_limit_and_stop() {
+    App a;
+    a.run({"G0 X10 Y40", "M3"});
+    int n = MitraGrbl::HOLD_PTS + 500;
+    for (int i = 1; i <= n; i++) a.g.Line("G1 X" + std::to_string(10 + (i % 2)) + " Y" + std::to_string(40 + i * 0.01));
+    assert(!a.motion.empty());
+    a.run({"M5", "M2"});
+    auto s = a.strokes();
+    assert(s.size() == 1 && (int)s[0].size() == n + 1);
+    a.motion.clear();
+    a.run({"G0 X10 Y10", "M3", "G1 X20 Y10"});
+    a.g.NewJob();
+    assert(a.run({"G0 X10 Y10", "M3", "G1 X20 Y10", "M5", "M2"}) == 5);
+    assert(a.strokes().size() == 1 && a.strokes()[0].size() == 2);
+}
+
 int main() {
+    test_hold_limit_and_stop();
     test_job();
     test_long_stroke_pieces();
     test_skip_and_cut();

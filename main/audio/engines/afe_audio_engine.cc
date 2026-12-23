@@ -132,7 +132,13 @@ bool AfeAudioEngine::Initialize(AudioCodec* codec, int frame_duration_ms,
 
     afe_config->aec_init = codec_->input_reference();
     afe_config->aec_mode = AEC_MODE_FD_LOW_COST;
+#if CONFIG_BOARD_TYPE_MITRA_HEAD
+    // MITRA (2026-12-23): with the echo reference delay measured (15 ms) the linear AEC removes Kira's voice; VERYAGGR
+    // also muted the child while Kira spoke ("Stop!" interrupt test: 1 of 10, most never reached the server).
+    afe_config->aec_nlp_level = AEC_NLP_LEVEL_NORMAL;
+#else
     afe_config->aec_nlp_level = AEC_NLP_LEVEL_VERYAGGR;
+#endif
     afe_config->ns_init = false;
     afe_config->vad_init = kUseAfeForVoiceProcessing;
     afe_config->vad_mode = VAD_MODE_0;

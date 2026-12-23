@@ -17,6 +17,8 @@
 #include <esp_heap_caps.h>
 #include <esp_random.h>
 #include <esp_timer.h>
+#include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <mutex>
@@ -24,6 +26,7 @@
 
 #include "application.h"
 #include "display/lcd_display.h"
+#include "settings.h"
 #include "mitra_motion.h"
 
 class MitraEyesDisplay : public SpiLcdDisplay {
@@ -41,6 +44,7 @@ public:
             return;
         }
         memset(buf_, 0, W * H * 2);
+        bright_ = std::clamp((int)Settings("mitra").GetInt("eye_bright", 100), MIN_BRIGHT, 100);
         canvas_ = lv_canvas_create(lv_layer_top());
         lv_canvas_set_buffer(canvas_, buf_, W, H, LV_COLOR_FORMAT_RGB565);
         lv_obj_set_pos(canvas_, (width_ - W) / 2, (height_ - H) / 2);
@@ -75,16 +79,57 @@ public:
             std::lock_guard<std::mutex> l(mu_);
             text_until_ = Now() + 4.0f;                   // let the stock UI show it
         } else if (role && (!strcmp(role, "user") || !strcmp(role, "assistant")) && content && content[0]) {
+            bool user = !strcmp(role, "user");
+            // the child said just "stop" while a drawing runs: stop now, not after the LLM (it may also call stop)
+            if (user && MitraMotion::IsStopCommand(content) && MitraMotion::Get().Busy()) {
+                ESP_LOGI("MitraEyes", "heard stop: stopping the drawing");
+                MitraMotion::Get().Stop();
+            }
             std::lock_guard<std::mutex> l(mu_);           // shown by Frame() (LVGL calls only with the display lock)
             sub_text_ = content;
-            sub_user_ = !strcmp(role, "user");
+            sub_user_ = user;
             sub_at_ = Now();
             sub_dirty_ = true;
+            if (user) {
+                think_until_ = Now() + 10.0f;              // words heard: think until Mitra's first sentence
+            } else if (think_until_ > 0 || voice_end_ > 0) {  // Mitra's first sentence: done thinking; timing for Gate A
+                if (voice_end_ > 0)
+                    ESP_LOGI("MitraTiming", "reply %.0f ms (voice end -> first sentence), thinking face %.0f ms after voice end",
+                             (Now() - voice_end_) * 1000, think_shown_ > 0 ? (think_shown_ - voice_end_) * 1000 : -1.0f);
+                think_until_ = 0;
+                voice_end_ = think_shown_ = 0;
+            }
         }
         SpiLcdDisplay::SetChatMessage(role, content);
     }
 
+    // Brightness of what the eyes draw, 10..100 % (saved). The backlight itself stays full (wired to 3V3, config.h):
+    // black stays the panel's black, the eyes and subtitles get darker.
+    int Brightness() const { return bright_; }
+    void SetBrightness(int pct) {
+        bright_ = std::clamp(pct, MIN_BRIGHT, 100);
+        Settings("mitra", true).SetInt("eye_bright", bright_);
+        std::lock_guard<std::mutex> l(mu_);
+        sub_dirty_ = true;                          // subtitle colour follows
+    }
+
 private:
+    static constexpr int MIN_BRIGHT = 10;
+    std::atomic<int> bright_{100};
+
+    // RGB565 colour at the current brightness
+    uint16_t Dim(uint16_t c) const {
+        int b = bright_;
+        if (b >= 100 || c == 0) return c;
+        int r = (c >> 11) & 0x1F, g = (c >> 5) & 0x3F, bl = c & 0x1F;
+        r = (r * b + 50) / 100; g = (g * b + 50) / 100; bl = (bl * b + 50) / 100;
+        return (uint16_t)((r << 11) | (g << 5) | bl);
+    }
+    lv_color_t DimLv(uint32_t rgb) const {
+        int b = bright_;
+        return lv_color_make(((rgb >> 16) & 0xFF) * b / 100, ((rgb >> 8) & 0xFF) * b / 100, (rgb & 0xFF) * b / 100);
+    }
+
     static constexpr int W = 160, H = 128;
     static constexpr int EYE_W = 40, EYE_H = 56, CX_L = 50, CX_R = 110, CY = 46;   // CX_L = the child's left
     static constexpr int TEXT_H = 32;               // subtitle band at the bottom (2 lines of Montserrat 14)
@@ -107,7 +152,11 @@ private:
     uint16_t* buf_ = nullptr;
     std::mutex mu_;
     std::string emotion_ = "neutral";
-    float emotion_at_ = 0, text_until_ = 0;
+    float emotion_at_ = 0, text_until_ = 0, think_until_ = 0;
+    // the head's own voice detector (AFE VAD, 100 ms of silence = end): the thinking face starts at the end of the
+    // child's speech instead of ~1 s later when the server's text arrives (Gate A: eyes react <= 0.2 s)
+    bool voice_ = false;
+    float voice_start_ = 0, voice_end_ = 0, think_shown_ = 0, next_heap_ = 0;
     Face cur_;
     float next_blink_ = 0, blink_t_ = -1, next_glance_ = 0, gx_ = 0, gy_ = 0;
     float idle_since_ = 0, reaction_until_ = 0;
@@ -167,11 +216,26 @@ private:
             seen_jobs_ = jobs;
         }
         std::string emo;
-        float emo_age;
+        float emo_age, think_until, voice_end;
         {
             std::lock_guard<std::mutex> l(mu_);
             emo = emotion_;
             emo_age = now - emotion_at_;
+            think_until = think_until_;
+            voice_end = voice_end_;
+        }
+
+        // thinking: the child stopped talking (head VAD) or its words arrived, until Mitra's first sentence. In the
+        // speaking state too: the server sends "tts start" right with the words, before the LLM has answered.
+        bool thinking = (state == kDeviceStateListening || state == kDeviceStateSpeaking) &&
+                        (now < think_until || (voice_end > 0 && now - voice_end < 10));
+        if (thinking && !m.Busy() && now >= reaction_until_) {
+            if (voice_end > 0) {
+                std::lock_guard<std::mutex> l(mu_);
+                if (think_shown_ == 0) think_shown_ = now;
+            }
+            Expression("thinking", f);
+            return;
         }
 
         if (now < reaction_until_) {
@@ -192,9 +256,9 @@ private:
         if (m.Busy()) {                                    // drawing: watch the pen
             MitraMotion::Pen p = m.GetPen();
             if (p.valid) {
-                // robot x + = the robot's right = the child's left = screen left; near the robot (y 192) = look down
+                // robot x + = the robot's right = the child's left = screen left; near the robot (zone near edge) = look down
                 float gx = -std::fmax(-1.f, std::fmin(1.f, p.x / 105.f)) * 14;
-                float gy = 14 - std::fmax(0.f, std::fmin(1.f, (p.y - 192) / 144.f)) * 12;
+                float gy = 14 - std::fmax(0.f, std::fmin(1.f, (p.y - MitraMotion::ZY0) / (MitraMotion::ZY1 - MitraMotion::ZY0))) * 12;
                 both([&](Eye& y) { y.dx = gx; y.dy = gy; });
             } else {
                 both([](Eye& y) { y.dy = 10; });
@@ -236,9 +300,13 @@ private:
         float now = Now();
         int state = Application::GetInstance().GetDeviceState();
         if (state != last_state_) {
+            std::lock_guard<std::mutex> l(mu_);
             if (state == kDeviceStateListening) {          // a new turn: clear the last one's subtitle
-                std::lock_guard<std::mutex> l(mu_);
                 if (!sub_text_.empty() && now - sub_at_ > 0.5f) { sub_text_.clear(); sub_dirty_ = true; }
+            }
+            if (state != kDeviceStateListening && state != kDeviceStateSpeaking) {   // idle etc.: done thinking
+                think_until_ = 0;
+                voice_end_ = think_shown_ = 0;
             }
             last_state_ = state;
             idle_since_ = now;
@@ -254,6 +322,7 @@ private:
             else lv_obj_remove_flag(canvas_, LV_OBJ_FLAG_HIDDEN);
             sub_dirty_ = true;
         }
+        Voice(now, state);
         Subtitle(now, state, hide);
         if (hide) return;
 
@@ -298,6 +367,31 @@ private:
         lv_obj_invalidate(canvas_);
     }
 
+    // the head's voice detector while listening: speech start / end (end = the moment the thinking face starts)
+    void Voice(float now, int state) {
+        bool v = Application::GetInstance().GetAudioService().IsVoiceDetected();
+        std::unique_lock<std::mutex> l(mu_);               // voice_end_ / think_shown_ are also set by SetChatMessage
+        if (state != kDeviceStateListening) {
+            voice_ = false;
+        } else if (v && !voice_) {
+            voice_ = true;
+            voice_start_ = now;
+            voice_end_ = think_shown_ = 0;                  // talking (again): listening eyes
+        } else if (!v && voice_) {
+            voice_ = false;
+            if (now - voice_start_ >= 0.3f) voice_end_ = now;   // not a click or a cough
+        }
+        l.unlock();
+        if (now >= next_heap_) {                            // Gate A soak: heap must stay flat over 30 min
+            next_heap_ = now + 60;
+            ESP_LOGI("MitraHeap", "internal %u (min %u), psram %u (min %u)",
+                     (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                     (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
+                     (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
+                     (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_SPIRAM));
+        }
+    }
+
     void Subtitle(float now, int state, bool hide) {
         std::lock_guard<std::mutex> l(mu_);
         if (!sub_text_.empty() && state == kDeviceStateIdle && now - idle_since_ > 8 && now - sub_at_ > 8) {
@@ -308,7 +402,7 @@ private:
         sub_dirty_ = false;
         bool show = !hide && !sub_text_.empty();
         if (show) {
-            lv_obj_set_style_text_color(label_, sub_user_ ? lv_color_hex(0xFFD54A) : lv_color_white(), 0);
+            lv_obj_set_style_text_color(label_, DimLv(sub_user_ ? 0xFFD54A : 0xFFFFFF), 0);
             lv_label_set_text(label_, sub_text_.c_str());
         }
         if (show != sub_shown_) {
@@ -343,6 +437,7 @@ private:
     void Rect(int x, int y, int w, int h, uint16_t c) {
         int x1 = std::min(W, x + w), y1 = std::min(H, y + h);
         x = std::max(0, x); y = std::max(0, y);
+        c = Dim(c);
         for (int yy = y; yy < y1; yy++)
             for (int xx = x; xx < x1; xx++) buf_[yy * W + xx] = c;
     }

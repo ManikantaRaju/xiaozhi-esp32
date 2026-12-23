@@ -11,6 +11,9 @@ CONFIG_USE_ESP_WAKE_WORD=n
 CONFIG_USE_AFE_WAKE_WORD=y
 CONFIG_USE_CUSTOM_WAKE_WORD=n
 CONFIG_SR_WN_WN9_HEYKIRA_TTS3=y
+# "Hey Kira" also during a conversation: said while Kira speaks it stops her at once, on the head
+# (Application::HandleWakeWordDetectedEvent -> AbortSpeaking), without waiting for the server's ASR (2026-12-23)
+CONFIG_WAKE_WORD_DETECTION_IN_LISTENING=y
 
 # Echo cancelling with the speaker samples as the reference (no codec loop-back on this board)
 CONFIG_USE_DEVICE_AEC=y
@@ -27,4 +30,4 @@ CONFIG_BT_NIMBLE_ATT_PREFERRED_MTU=400
 CONFIG_BT_NIMBLE_SECURITY_ENABLE=n
 
 # Voice server on the PC (xiaozhi-esp32-server in Docker): change here if the PC's address changes
-CONFIG_OTA_URL="http://192.168.88.8:8003/xiaozhi/ota/"
+CONFIG_OTA_URL="http://msi.local:8003/xiaozhi/ota/"

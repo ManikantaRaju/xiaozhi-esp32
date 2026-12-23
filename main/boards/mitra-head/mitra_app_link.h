@@ -158,11 +158,21 @@ private:
     }
 
     // ---------------- app task ----------------
+    // Replies are collected and sent several per notification (SendReplies). One notification per "ok" came in bursts
+    // of 50+ with the app's bigger packets and could use up the radio's buffers, which incoming writes need too.
+    std::string out_;
     void Reply(const std::string& s) {
         if (stop_req_ || gone_) return;                            // a stop is pending: its banner answers
+        out_ += s + "\r\n";
+        if (out_.size() >= 200) SendReplies();
+    }
+
+    void SendReplies() {
+        if (out_.empty()) return;
+        std::string b;
+        b.swap(out_);
         uint16_t c = conn_;
-        if (c == BLE_HS_CONN_HANDLE_NONE) return;
-        std::string b = s + "\r\n";
+        if (stop_req_ || gone_ || c == BLE_HS_CONN_HANDLE_NONE) return;
         for (size_t i = 0; i < b.size();) {
             size_t n = std::min(b.size() - i, (size_t)(int)payload_);
             int tries = 0;
@@ -185,13 +195,15 @@ private:
         xStreamBufferReset(rx_);
         stop_req_ = false;
         gone_ = false;
-        if (banner) Reply(MitraGrbl::BANNER);
+        out_.clear();
+        if (banner) { Reply(MitraGrbl::BANNER); SendReplies(); }
     }
 
     void Loop() {
         MitraGrbl grbl(MitraGrbl::Io{
             [this](const std::string& s) { Reply(s); },
             [this](const std::string& s, std::string& why) {
+                SendReplies();                                     // before a full queue may block here
                 auto& m = MitraMotion::Get();
                 if (!job_open_) {
                     why = m.StreamBegin("the app's drawing");
@@ -202,6 +214,7 @@ private:
             },
             [this]() {
                 auto& m = MitraMotion::Get();
+                SendReplies();
                 m.StreamEnd();
                 job_open_ = false;
                 return m.StreamWait();
@@ -237,6 +250,8 @@ private:
                     line += c;
                 }
             }
+            SendReplies();
+            if (n) last_rx = xTaskGetTickCount();   // a full queue may have blocked us for minutes: not silence
         }
     }
 };

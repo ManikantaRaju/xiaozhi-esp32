@@ -2,16 +2,21 @@
 // Moved here from the motion board (firmware/mitra/stream.py, removed 2026-12-08): the head has the RAM and the radio.
 // Pure C++ (no ESP-IDF): the BLE glue is mitra_app_link.h, PC test head/xiaozhi/tests/test_grbl.cc.
 //
-// - One "ok" per line, sent when the line is handled. Pen-down points go out as STROKE + CONT lines of <= 16 points
-//   while they arrive (push() blocks while the motion queue is full: that paces the app). No whole stroke in RAM.
-// - Paper frame, no fit: the app's paper IS the drawing area (210 x 144 mm on v8), X0 Y0 = the paper's bottom-left
+// - One "ok" per line, sent when the line is handled. Pen-down points are kept until the pen goes up, then the whole
+//   stroke goes out at once as STROKE + CONT lines of <= 16 points (push() blocks while the motion queue is full: that
+//   paces the app). Sent while they arrived, the points came slower over Bluetooth than the pen draws: the motion
+//   board ran dry in the middle of a line and lifted the pen. Only a stroke of > HOLD_PTS points goes out in parts.
+// - Paper frame, no fit: the app's paper IS the drawing area (210 x 144 mm on v8, 210 x 138.5 on v9), X0 Y0 = the paper's bottom-left
 //   as the child sees it -> robot x = ZX1 - X, y = ZY1 - Y.
-// - A stroke that starts outside the area is skipped, one that leaves it is cut short there ([MSG:...], the job
-//   goes on - an error: would fail the whole job in the app).
+// - Off the paper (2026-12-22): where a stroke leaves the area the pen lifts AT THE EDGE, where it comes back the pen
+//   goes down at the edge again and the stroke goes on; only the off-paper parts are left out ([MSG:...] once per
+//   stroke, the job goes on - an error would fail the whole job in the app). Before, the rest of the stroke was
+//   dropped: an app paper 6 mm too tall lost the stomach + hand of a one-stroke outline while the app said 100 %.
 // - M2 / M30: park, wait until the drawing is finished, [MSG:done N drawn M skipped], then ok.
 // - Realtime bytes ('!', Ctrl-X, '?') are handled by the link (they must act mid-line / mid-drawing).
 #pragma once
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -24,6 +29,7 @@ class MitraGrbl {
 public:
     static constexpr const char* BANNER = "Grbl 1.1h ['$' for help] Mitra";
     static constexpr int MAX_PTS = 16;          // points per STROKE / CONT line (link protocol v2)
+    static constexpr int HOLD_PTS = 3000;       // points kept in RAM (24 KB) before a very long stroke goes out in parts
 
     struct Io {
         std::function<void(const std::string&)> reply;          // one line to the app
@@ -42,6 +48,7 @@ public:
     void NewJob() {
         x_ = y_ = 0; scale_ = 1; absolute_ = true; down_ = false;
         pts_.clear(); sent_ = false; cut_ = false; started_ = false; failed_.clear();
+        any_ = off_ = have_last_ = false;
         drawn_ = skipped_ = strokes_ = 0;
     }
 
@@ -52,8 +59,8 @@ public:
         for (auto& c : u) c = (char)toupper((unsigned char)c);
         if (!u.empty() && u[0] == '$') { Dollar(u); io_.reply("ok"); return; }
         std::string cmd;
-        float v[3];
-        bool has[3];
+        float v[3] = {0, 0, 0};          // (only read when has[i]; initialised for -Werror=maybe-uninitialized)
+        bool has[3] = {false, false, false};
         if (!Parse(u, cmd, v, has)) { io_.reply("ok"); return; }    // empty / comment
         if (cmd == "M2" || cmd == "M30") { End(); return; }          // also after a failure: it starts a clean job
         if (!failed_.empty()) { io_.reply("error:9 (" + failed_ + ")"); return; }
@@ -93,8 +100,10 @@ private:
     float zx0_, zx1_, zy0_, zy1_;
     float x_, y_, scale_;
     bool absolute_, down_;
-    std::vector<float> pts_;      // robot mm, the piece not yet sent (x, y pairs)
-    bool sent_, cut_, started_;   // sent_: this stroke's STROKE line went out; cut_: ignore points until pen up
+    std::vector<float> pts_;      // robot mm, the points not yet sent (x, y pairs)
+    bool sent_, cut_, started_;   // sent_: this piece's STROKE line went out; cut_: off the paper now (pen lifted)
+    bool any_, off_, have_last_;  // this stroke: some of it drawn / some of it off the paper / last_ holds a point
+    float last_x_ = 0, last_y_ = 0;   // the stroke's previous point, robot mm (for the edge crossing)
     std::string failed_;          // the motion board stopped / failed: every line answers error until the next job
     int drawn_, skipped_, strokes_;
 
@@ -139,54 +148,95 @@ private:
         if (down && !down_) {
             strokes_++;
             pts_.clear(); sent_ = false; cut_ = false;
+            any_ = off_ = have_last_ = false;
             down_ = true;
             Point();
         } else if (!down && down_) {
-            Flush(true);
-            if (sent_) drawn_++;
+            StrokeDone();
             down_ = false;
         }
     }
 
-    void Point() {
-        if (cut_ || !failed_.empty()) return;
-        float rx = zx1_ - x_, ry = zy1_ - y_;
-        if (!InZone(rx, ry)) {
-            char b[96];
-            if (sent_ || pts_.size() >= 4) {          // part of it is drawn / ready: draw that, stop the stroke here
-                Flush(true);
-                snprintf(b, sizeof(b), "[MSG:stroke %d cut short: (%.1f, %.1f) is off the paper]", strokes_, x_, y_);
-                if (sent_) drawn_++;
-                else skipped_++;
-            } else {
-                snprintf(b, sizeof(b), "[MSG:stroke %d skipped: (%.1f, %.1f) is off the paper]", strokes_, x_, y_);
-                skipped_++;
-            }
-            pts_.clear();
-            cut_ = true;
-            sent_ = false;                            // counted already: Pen(false) must not count it again
-            io_.reply(b);
-            return;
-        }
+    // pen up: send the rest, count the stroke (drawn if any of it went out, skipped if it was all off the paper)
+    void StrokeDone() {
+        Flush();
+        if (any_) drawn_++;
+        else if (off_) skipped_++;
+    }
+
+    // where the line from inside point (ax, ay) to outside point (bx, by) crosses the area's edge
+    void Edge(float ax, float ay, float bx, float by, float& ex, float& ey) const {
+        float t = 1;
+        if (bx < zx0_) t = std::min(t, (zx0_ - ax) / (bx - ax));
+        if (bx > zx1_) t = std::min(t, (zx1_ - ax) / (bx - ax));
+        if (by < zy0_) t = std::min(t, (zy0_ - ay) / (by - ay));
+        if (by > zy1_) t = std::min(t, (zy1_ - ay) / (by - ay));
+        t = std::max(0.0f, t);
+        ex = std::min(zx1_, std::max(zx0_, ax + (bx - ax) * t));
+        ey = std::min(zy1_, std::max(zy0_, ay + (by - ay) * t));
+    }
+
+    void Add(float rx, float ry) {
         size_t k = pts_.size();
         if (k >= 2 && fabsf(rx - pts_[k - 2]) <= 0.05f && fabsf(ry - pts_[k - 1]) <= 0.05f) return;   // repeated point
         pts_.push_back(rx);
         pts_.push_back(ry);
-        if ((int)pts_.size() / 2 >= MAX_PTS) Flush(false);
+        if ((int)pts_.size() / 2 >= HOLD_PTS) Flush();
     }
 
-    // send the waiting points: STROKE (first piece, >= 2 points) or CONT (goes on from the last point sent)
-    void Flush(bool last) {
+    void Point() {
+        if (!failed_.empty()) return;
+        float rx = zx1_ - x_, ry = zy1_ - y_;
+        bool in = InZone(rx, ry);
+        if (!in && !cut_) {                           // leaving the paper (or starting off it): lift at the edge
+            if (have_last_) {
+                float ex, ey;
+                Edge(last_x_, last_y_, rx, ry, ex, ey);
+                Add(ex, ey);
+            }
+            Flush();                                  // the part so far (a single point is not drawn)
+            sent_ = false;                            // a new piece starts when the stroke comes back
+            cut_ = true;
+            if (!off_) {
+                char b[96];
+                snprintf(b, sizeof(b), "[MSG:stroke %d goes off the paper at (%.1f, %.1f): that part is left out]",
+                         strokes_, x_, y_);
+                io_.reply(b);
+            }
+            off_ = true;
+        } else if (in && cut_) {                      // back on the paper: pen down at the edge, go on
+            cut_ = false;
+            pts_.clear();
+            sent_ = false;
+            if (have_last_) {
+                float ex, ey;
+                Edge(rx, ry, last_x_, last_y_, ex, ey);
+                Add(ex, ey);
+            }
+            Add(rx, ry);
+        } else if (in) {
+            Add(rx, ry);
+        }
+        last_x_ = rx; last_y_ = ry; have_last_ = true;
+    }
+
+    // send the waiting points: STROKE (first piece, >= 2 points), then CONT (each goes on from the last point sent)
+    void Flush() {
         int n = (int)pts_.size() / 2;
-        if (n == 0 || (!sent_ && n < 2)) { if (last) pts_.clear(); return; }
-        std::string ln = sent_ ? "CONT" : "STROKE";
-        char b[32];
-        for (int i = 0; i < n; i++) {
-            snprintf(b, sizeof(b), " %.2f %.2f", pts_[2 * i], pts_[2 * i + 1]);
-            ln += b;
+        if (sent_ || n >= 2) {
+            char b[32];
+            for (int i = 0; i < n;) {
+                std::string ln = sent_ ? "CONT" : "STROKE";
+                for (int e = std::min(n, i + MAX_PTS); i < e; i++) {
+                    snprintf(b, sizeof(b), " %.2f %.2f", pts_[2 * i], pts_[2 * i + 1]);
+                    ln += b;
+                }
+                if (!Push(ln)) break;
+                sent_ = true;
+                any_ = true;
+            }
         }
         pts_.clear();                                 // the next CONT goes on from the C6's tail point (not repeated)
-        if (Push(ln)) sent_ = true;
     }
 
     bool Push(const std::string& ln) {
@@ -197,7 +247,7 @@ private:
     }
 
     void End() {
-        if (down_) { Flush(true); if (sent_) drawn_++; down_ = false; }
+        if (down_) { StrokeDone(); down_ = false; }
         std::string err = failed_;
         if (err.empty() && started_) {
             Push("PARK");
