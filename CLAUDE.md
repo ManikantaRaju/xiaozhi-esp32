@@ -64,7 +64,9 @@ not edit it; this fork is the source of truth.
   lines `<id> STROKE x y ...` (<= 16 points) / `CONT` / `PARK` / `SQUARE` / `SPEED` -> `OK free=n` ... `DONE`; PING
   every 1 s (the C6 stops on its own after 3 s of silence); STATUS every 300 ms while a job runs (live pen position
   for the eyes); 48-line stream queue (`StreamBegin/Push/End/Wait`) = backpressure for the app. One job at a time:
-  voice and app answer "busy" to each other. Robot coordinates in mm: AREA x -105..105, y 192..336 (v8).
+  voice and app answer "busy" to each other. Robot coordinates in mm: AREA x -105..105, y 89.5..228 (the robot is the **v9** build, board variant
+  `v9_on_v8`, since 2026-12-17; v8 was y 192..336). Motion-board firmware deployed from the repo 2026-12-24
+  (backup of the old one: `C:\MitraLearn\backups\motion_board_2026-12-24`).
 - `write_text` style `dotted` (2026-12-09, built, not run on the robot): dots along the strokes (`DotsLines`,
   every max(3, 0.13 x size) mm) sent as link command `DOTS` (motion board: pen taps at hop height, `hop_frac` /
   `tap_ms` set on the board). Text up to 12 characters. PC test: `mitra/tests/test_plan.cc` (stubs in
@@ -97,8 +99,10 @@ Ollama (think off), TTS **local Kokoro-82M** (since 2026-12-23, `head/server/loc
 voice `hf_alpha` = Indian female; config entry `LocalKokoro` MUST keep `language: English` or Kira answers in Chinese;
 EdgeTTS kept as fallback). Both `start.bat` files restart their server if it crashes. Server VAD end of speech 500 ms
 (was upstream 200: split "draw a ... cat" in two). Per-stage reply log `MitraTurn: end->asr | asr->llm | llm->tts_in
-| tts_in->audio | total` (`docker logs`). Gemma's window is 4096 tokens and its rules + 16 tools take ~3000: the
-history is trimmed in steps (`patched/dialogue.py`, keeps the last ~4-7 exchanges); no clock time in the prompt
+| tts_in->audio | total` (`docker logs`). Gemma's window is 8192 tokens (`options.num_ctx`, +68 MB; Ollama's
+default 4096 was full after ~15 min) and its rules + tools take ~2800; the history is trimmed in steps
+(`patched/dialogue.py`, 10000 -> 4000 characters). Hidden from gemma: queue_lines, draw_picture, get_device_status,
+set_theme (`patched/mcp_executor.py`). Whisper runs int8_float16 (1.2 GB instead of 2.2, same words); no clock time in the prompt
 (it changed the prompt every minute = full re-read, ~2 s). 2nd 30 min session 2026-12-23: 0 resets, heap flat, server
 reply median 1.4 s. PC: Windows "Best performance" + charger (Balanced halved the CPU and doubled every stage), no
 sleep while Mitra runs (a standby reset the GPU: Whisper, gemma and Kokoro all failed at once). The ASR text is cleaned before the LLM
