@@ -21,7 +21,11 @@
 // the echo in the mic. MEASURED 2026-12-23 (MitraAEC log, mitra_audio_codec.h): with 80 ms the echo came 57-62 ms
 // BEFORE the reference (5 playbacks, corr 0.33-0.82), so the AEC could not cancel anything and Kira's voice reached the
 // server at full level. Real delay ~20 ms; 15 = a few ms early on purpose (the AEC filter needs the echo after its
-// reference). The measurement still runs for the first 8 playbacks after boot: it should now say about +5 ms.
+// reference). The measurement still runs for the first 8 playbacks after boot.
+// RE-MEASURED 2026-12-25 with the real speaker mounted in the head: with 15 the echo came +11.5 / +6.5 / -3.5 / +11.8 /
+// +11.8 / +6.8 ms after the reference (corr 0.28-0.34, Kira's echo at the mic -29..-34 dBFS): real delay ~24 ms.
+// Tried 20 (echo then +1.5..+6.5 ms, one -13.5): the PC-speaker requests after Kira's replies reached the server
+// mangled (Silero speech prob ~0.0 at -8..-28 dBFS peaks; 2 of 8 heard, both cut). Back to 15: the ~10 ms margin works.
 #define MITRA_AEC_REF_DELAY_MS 15
 
 // Mic: 2 x one-pole high-pass at MITRA_MIC_HP_HZ, then x MITRA_MIC_GAIN on the 16-bit sample (as the user's Groq

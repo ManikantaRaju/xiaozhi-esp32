@@ -58,7 +58,8 @@ not edit it; this fork is the source of truth.
   catches noise while audio plays. Keep 12 V on for every voice test.
 - `mitra_audio_codec.h` – mic: 2 x high-pass 120 Hz then x2 gain (was x8 until 2026-12-23: everything clipped at the
   server, peak 0 dBFS, and the AEC let Kira's own voice through); software AEC reference = the speaker samples, delayed
-  15 ms (MEASURED 2026-12-23 by the `MitraAEC` log line, first 8 playbacks after boot; the old 80 ms put the reference
+  15 ms (MEASURED 2026-12-23 by the `MitraAEC` log line, first 8 playbacks after boot; re-measured 2026-12-25 with the
+  real speaker in the head: echo +3..+12 ms after the reference, 20 ms was tried and mangled the child's speech, 15 kept; the old 80 ms put the reference
   ~60 ms after the echo, so the AEC cancelled nothing); volume forced to 100 at every start (Xiaozhi scales by (vol/100)^2).
 - `mitra_motion.h` – link to the motion board, **protocol v2** (`MitraByj/firmware/docs/HEAD_LINK.md`): numbered
   lines `<id> STROKE x y ...` (<= 16 points) / `CONT` / `PARK` / `SQUARE` / `SPEED` -> `OK free=n` ... `DONE`; PING
