@@ -42,7 +42,7 @@ public:
         c.xclk_freq_hz = 20000000;
         c.pixel_format = PIXFORMAT_JPEG;
         c.frame_size = FRAMESIZE_UXGA;                           // 1600 x 1200: pixels left after the A5 crop
-        c.jpeg_quality = 12;
+        c.jpeg_quality = 6;                                      // 0..63, lower = better (was 12; 2026-12-24 full-page view)
         c.fb_count = 1;
         c.fb_location = CAMERA_FB_IN_PSRAM;
         c.grab_mode = CAMERA_GRAB_LATEST;
