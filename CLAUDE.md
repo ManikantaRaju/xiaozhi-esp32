@@ -112,7 +112,7 @@ sleep while Mitra runs (a standby reset the GPU: Whisper, gemma and Kokoro all f
 words heard back = dropped (echo filter), one unclear word while Kira speaks = "Stop", "Nein" -> nine, "think ... rhyme" ->
 sing, Whisper hallucinations ("Thank you" x n, faint clips) dropped; server ASR minimum 0.72 s in `patched/asr_base.py`). Lessons: `head/server/lesson/`
 (engine + `golden_demo.yaml`, LLM tool `mitra_lesson`, demo mode `mitra_lesson_autostart`). Since 2026-12-24 also
-`counting` / `addition` / `takeaway` / `numbers` / `letters` (maths and tracing drawings planned on the server, `lesson/mathdraw.py`, sent via
+`counting` / `addition` / `takeaway` / `numbers` / `letters` / `compare` (more or less, 2026-12-25) (maths and tracing drawings planned on the server, `lesson/mathdraw.py`, sent via
 queue_lines; PC tests `lesson/test_lesson.py`; each run live end to end by PC-speaker voice, not with a child). Server
 draw guard (`lesson/guard.py`: drawing tools only after draw / write / make or a yes to Kira's offer, else "Shall I draw ...?"), narration while writing (`lesson/narrate.py`), letter answers (`expect: letter`, "And" -> N; free speech "N, like in nose?"), child-try plan `MitraByj/head/CHILD_TRY.md`. Server
  shortcuts without the LLM (`lesson/runner.py`): stop, bye, plain "write X", a lesson asked for by name, one unclear
