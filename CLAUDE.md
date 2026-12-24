@@ -13,7 +13,7 @@ not edit it; this fork is the source of truth.
 ## The user and how to work with them
 
 - Practical, short explanations. When they report a problem: explain the cause first, then fix.
-- Commit only when they ask (local commits on `mitra`; nothing is pushed yet – they plan to push to GitLab).
+- Commit only when they ask. Remotes (since 2026-12-25): this fork `origin` = git@github.com:ManikantaRaju/xiaozhi-esp32.git (PUBLIC fork, branch `mitra`, SSH key `~/.ssh/id_ed25519` on the PC); MitraByj `origin` = gitlab.com/mitralearn/mitrabyj (branch `firmware-board-fixes`). Push when they ask.
 - No estimates presented as facts: mark anything ASSUMED; say when something is built but not tested on the head.
 - Left / right = the robot's own left / right (it faces the paper and the child; the child sees it mirrored).
 - The RoboSketch app (github.com/MeetM0/RoboSketchx, a friend's project, clone `C:\MitraLearn\ext\RoboSketchx`) is NOT
@@ -140,7 +140,7 @@ stats command would show the load). Candidate: move `mitra_link` to core 1.
 
 - RoboSketch app over BLE: works (user, 2026-12-25). First child try: plan ready (`MitraByj/head/CHILD_TRY.md`),
   postponed by the user.
-- Push this fork to GitLab; then remove `MitraByj/head/xiaozhi/` (old copy).
+- Pushed (GitHub, 2026-12-25): the old copy `MitraByj/head/xiaozhi/` can now be removed (ask first).
 - Eyes react to Kira's voice level (2026-12-25, `mitra_voice_level.h`: the AEC reference's loudness drives the talking
   bob and a slight widening): built + flashed, voice still works; the look NOT yet judged by a person.
 - Taking Xiaozhi updates: `git fetch upstream && git merge upstream/main`, conflicts only in the board lines of
