@@ -67,7 +67,7 @@ not edit it; this fork is the source of truth.
   voice and app answer "busy" to each other. Robot coordinates in mm: AREA x -105..105, y 89.5..228 (the robot is the **v9** build, board variant
   `v9_on_v8`, since 2026-12-17; v8 was y 192..336). Motion-board firmware deployed from the repo 2026-12-24
   (backup of the old one: `C:\MitraLearn\backups\motion_board_2026-12-24`); same night faster lift + lines in
-  `variants/v9_on_v8.py` (MITRA 30 mm 53.8 -> 34.2 s; paper check on a fresh sheet OK 2026-12-24) and link UART rxbuf 2048.
+  `variants/v9_on_v8.py` (MITRA 30 mm 53.8 -> 34.2 s; paper check on a fresh sheet OK 2026-12-24); 2026-12-25 low lift between near strokes (0.6), ink 1500, shorter settles: real ink E 8.3 (from HOME) / H 6.3 / A 5.9 s per letter, target now <= 7 s per letter (paper OK) and link UART rxbuf 2048.
 - `write_text` style `dotted` (2026-12-09, built, not run on the robot): dots along the strokes (`DotsLines`,
   every max(3, 0.13 x size) mm) sent as link command `DOTS` (motion board: pen taps at hop height, `hop_frac` /
   `tap_ms` set on the board). Text up to 12 characters. PC test: `mitra/tests/test_plan.cc` (stubs in
@@ -113,7 +113,8 @@ sing, Whisper hallucinations ("Thank you" x n, faint clips) dropped; server ASR 
 (engine + `golden_demo.yaml`, LLM tool `mitra_lesson`, demo mode `mitra_lesson_autostart`). Since 2026-12-24 also
 `counting` / `addition` / `takeaway` / `numbers` / `letters` (maths and tracing drawings planned on the server, `lesson/mathdraw.py`, sent via
 queue_lines; PC tests `lesson/test_lesson.py`; each run live end to end by PC-speaker voice, not with a child). Server
-shortcuts without the LLM (`lesson/runner.py`): stop, bye, plain "write X", a lesson asked for by name, one unclear
+draw guard (`lesson/guard.py`: drawing tools only after draw / write / make or a yes to Kira's offer, else "Shall I draw ...?"), narration while writing (`lesson/narrate.py`), letter answers (`expect: letter`, "And" -> N; free speech "N, like in nose?"), child-try plan `MitraByj/head/CHILD_TRY.md`. Server
+ shortcuts without the LLM (`lesson/runner.py`): stop, bye, plain "write X", a lesson asked for by name, one unclear
 word -> "say it again"; the exit tool closes only after a real goodbye (`patched/handle_exit_intent.py`). Server VAD
 also takes loud / soft-but-speechy chunks as voice (`patched/silero.py`: short words through the v9 mic scored as
 noise). `self.mitra.draw_picture`
