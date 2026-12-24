@@ -52,6 +52,9 @@ public:
     // A5 zone, robot coordinates (mm) = the motion board's AREA. v9 arms (2026-12-17): y 89.5..228 (v8 was 192..336).
     static constexpr float ZX0 = -105, ZX1 = 105, ZY0 = 89.5f, ZY1 = 228;
     static constexpr float CX = 0, CY = 158.75f;
+    // ready pose (decision 2026-12-25): every voice / server drawing ends here, pen up: near edge centre, out of the
+    // child's way, and the next drawing starts from a known place (= the lessons' LOOK_XY, mathdraw.py)
+    static constexpr float READY_X = 0, READY_Y = 93;
     static constexpr int MAX_PTS = 16;
 
     static MitraMotion& Get() { static MitraMotion m; return m; }
@@ -202,6 +205,7 @@ public:
         std::lock_guard<std::mutex> lock(mutex_);
         if (!job_.empty() || running_ || open_) return "busy: still drawing " + what_;
         for (auto& l : lines) job_.emplace_back(l.data(), l.size());
+        AddReady(job_);
         what_ = what;
         result_ = "";
         return "";
@@ -270,6 +274,7 @@ public:
         if (!job_.empty() || running_ || open_) { staged_.clear(); return "busy: still drawing " + what_; }
         job_.swap(staged_);                                    // hand over without a second copy
         staged_.clear();
+        AddReady(job_);
         what_ = what;
         result_ = "";
         return "";
@@ -330,6 +335,19 @@ private:
     Pen pen_;
     End end_ = End::None;
     uint32_t finished_ = 0;
+
+    // a job that ends with drawing (not PARK, not already a MOVE) gets a pen-up travel to the ready pose. The app's
+    // stream jobs do not pass here (RoboSketch keeps its own behaviour).
+    static void AddReady(Lines& job) {
+        if (job.empty()) return;
+        std::string_view last(job.back().data(), job.back().size());
+        auto is = [&](const char* p) { return last.substr(0, strlen(p)) == p; };
+        if (is("STROKE ") || is("CONT ") || is("DOTS ") || is("SQUARE ")) {
+            char b[32];
+            int n = snprintf(b, sizeof(b), "MOVE %.1f %.1f", READY_X, READY_Y);
+            job.emplace_back(b, (size_t)n);
+        }
+    }
 
     // "STATUS busy pen=down x=12.3 y=250.0 free=30"
     void ParseStatus(const char* s) {
@@ -420,14 +438,15 @@ private:
         int inflight = 0, free_slots = 32;
         uint32_t await_id = 0, first_id = next_id_, t0 = Ms(), last_rx = Ms(), next_ping = Ms(), sent = 0;
         uint32_t ping_seq = 0, next_status = Ms();
-        bool retry_after_done = false;
+        bool retry_after_done = false, inked = false;
         stop_ = false;
         ESP_LOGI(TAG, "%s: started", what.c_str());
         while (true) {
             uint32_t now = Ms();
             if (stop_) { stop_ = false; Send("STOP"); return what + ": stopped"; }
             if ((int32_t)(now - next_ping) >= 0) { next_ping = now + 1000; Send("PING " + std::to_string(++ping_seq)); }
-            if ((int32_t)(now - next_status) >= 0) { next_status = now + 300; Send("STATUS"); }   // for the eyes
+            // for the eyes; every 100 ms until the pen first touches the paper (time to first ink, below)
+            if ((int32_t)(now - next_status) >= 0) { next_status = now + (inked ? 300 : 100); Send("STATUS"); }
             if (!have) have = Take(cur, &no_more);
             if (have && !await_id && free_slots > 2 && !retry_after_done) {
                 await_id = next_id_++;
@@ -439,6 +458,11 @@ private:
                 if (!strncmp(line_, "PONG", 4)) {
                 } else if (!strncmp(line_, "STATUS ", 7)) {
                     ParseStatus(line_);
+                    // decision 2026-12-25: time to first ink <= 2.5 s (job start -> pen on paper, +-0.1 s polling)
+                    if (!inked && strstr(line_, "pen=down")) {
+                        inked = true;
+                        ESP_LOGI("MitraInk", "%s: first ink %u ms after the job started", what.c_str(), (unsigned)(Ms() - t0));
+                    }
                 } else if (!strncmp(line_, "EVT ", 4)) {
                     ESP_LOGW(TAG, "C6: %s", line_);
                     Send("STOP");

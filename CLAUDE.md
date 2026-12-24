@@ -64,7 +64,7 @@ not edit it; this fork is the source of truth.
 - `mitra_motion.h` – link to the motion board, **protocol v2** (`MitraByj/firmware/docs/HEAD_LINK.md`): numbered
   lines `<id> STROKE x y ...` (<= 16 points) / `CONT` / `PARK` / `SQUARE` / `SPEED` -> `OK free=n` ... `DONE`; PING
   every 1 s (the C6 stops on its own after 3 s of silence); STATUS every 300 ms while a job runs (live pen position
-  for the eyes); 48-line stream queue (`StreamBegin/Push/End/Wait`) = backpressure for the app. One job at a time:
+  for the eyes; every 100 ms until the first ink, log `MitraInk: first ink <ms>` = decision 2026-12-25 target <= 2.5 s); every voice / server drawing ends with `MOVE 0 93` = ready pose (near edge centre, = lessons' LOOK_XY; app jobs unchanged; built + flashed 2026-12-25, NOT yet run on paper); 48-line stream queue (`StreamBegin/Push/End/Wait`) = backpressure for the app. One job at a time:
   voice and app answer "busy" to each other. Robot coordinates in mm: AREA x -105..105, y 89.5..228 (the robot is the **v9** build, board variant
   `v9_on_v8`, since 2026-12-17; v8 was y 192..336). Motion-board firmware deployed from the repo 2026-12-24
   (backup of the old one: `C:\MitraLearn\backups\motion_board_2026-12-24`); same night faster lift + lines in
@@ -114,7 +114,7 @@ sing, Whisper hallucinations ("Thank you" x n, faint clips) dropped; server ASR 
 (engine + `golden_demo.yaml`, LLM tool `mitra_lesson`, demo mode `mitra_lesson_autostart`). Since 2026-12-24 also
 `counting` / `addition` / `takeaway` / `numbers` / `letters` / `compare` (more or less, 2026-12-25) (maths and tracing drawings planned on the server, `lesson/mathdraw.py`, sent via
 queue_lines; PC tests `lesson/test_lesson.py`; each run live end to end by PC-speaker voice, not with a child). Server
-draw guard (`lesson/guard.py`: drawing tools only after draw / write / make or a yes to Kira's offer, else "Shall I draw ...?"), narration while writing (`lesson/narrate.py`), letter answers (`expect: letter`, "And" -> N; free speech "N, like in nose?"), child-try plan `MitraByj/head/CHILD_TRY.md`. Server
+draw guard (`lesson/guard.py`: drawing tools only after draw / write / make or a yes to Kira's offer, else "Shall I draw ...?"), narration while writing (`lesson/narrate.py`), letter answers (`expect: letter`, "And" -> N; free speech "N, like in nose?"), ONE letter-word table `narrate.ABC_WORDS` (N = nose; lessons, hints and confirmations read it, test checks no copies), a write starts with "Let's write E!", child-try plan `MitraByj/head/CHILD_TRY.md`. Server
  shortcuts without the LLM (`lesson/runner.py`): stop, bye, plain "write X", a lesson asked for by name, one unclear
 word -> "say it again"; the exit tool closes only after a real goodbye (`patched/handle_exit_intent.py`). Server VAD
 also takes loud / soft-but-speechy chunks as voice (`patched/silero.py`: short words through the v9 mic scored as
