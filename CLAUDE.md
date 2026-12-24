@@ -43,7 +43,8 @@ server (`head/server`, Docker), docs. The old copy `MitraByj/head/xiaozhi/` is r
 - PC test (pure C++): `mitra/tests/test_grbl.cc`, command in its header.
 - Voice test without a person: `mitra/tools/say_test.py "Write A."` (Kokoro on the PC speaker, prints head + server log;
   wake word with `--voice hf_alpha`, it misses now and then). Used 2026-12-24: first ink 2.1-2.2 s, "stop" mid-drawing
-  stops the C6 in 0.38 s (pen up), dotted style picked by the LLM, drawings end at (0, 93). Ink blobs at rest points =
+  stops the C6 in 0.38 s (pen up), dotted style picked by the LLM, drawings end at (0, 93). 30 min run the same evening
+  (12 phrases, frame skip + PSRAM stack in): 0 resets, internal heap flat ~47 KB, reply median 1.1 s. Ink blobs at rest points =
   the pen (user: ignore until the pen is changed).
 
 ## What is ours (everything else is upstream Xiaozhi)
@@ -53,7 +54,8 @@ server (`head/server`, Docker), docs. The old copy `MitraByj/head/xiaozhi/` is r
   Xiaozhi's ST7789 driver), I2S duplex BCLK 47 / WS 21 / amp DIN 3 / mic SD 14 (INMP441 + MAX98357A, no codec chip),
   motion link UART1 TX 2 (1k) / RX 1 at 115200, boot button 0, LED 48. Camera (OV2640): `mitra_camera.h`, on ONLY for a photo (start, settle 6 frames, JPEG to PSRAM, stop), upload in 4 KB parts; Xiaozhi's
   `self.camera.take_photo` (hidden from the LLM). WORKS (2026-12-24, voice "take a photo": park, photo ~1.4 s, saved
-  on the PC; whole turn 4.6 s).
+  on the PC; whole turn 4.6 s). The server also saves `<photo>_page.jpg` = the sheet straightened top-down (MitraByj
+  `head/server/mitra_camera/`, sees ~73 % of the sheet) and answers "too dark" for an unlit room. JPEG quality 6.
 - `mitra_head_board.cc` – the board class: display, buttons, starts `MitraMotion` + `MitraAppLink`, voice MCP tools
   `self.mitra.draw_square / write_text / draw_picture / stop / park / get_status`, and the hidden
   `self.mitra.queue_lines` (the server's drawing engine sends planned lines in parts; hidden from the LLM by the patched
