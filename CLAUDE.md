@@ -7,8 +7,7 @@ Xiaozhi's own rules for this codebase are in `AGENTS.md` (read it too); this fil
 
 The rest of the robot lives in a separate repo, **`C:\MitraLearn\MitraByj`** (branch `firmware-board-fixes`, its own
 `CLAUDE.md`): mechanics (OpenSCAD), the motion-board firmware (MicroPython on an ESP32-C6, `firmware/`), the voice
-server (`head/server`, Docker), docs. `MitraByj/head/xiaozhi/` is an OLD copy of this board (snapshot 2026-12-09) – do
-not edit it; this fork is the source of truth.
+server (`head/server`, Docker), docs. The old copy `MitraByj/head/xiaozhi/` is removed; this fork is the source of truth.
 
 ## The user and how to work with them
 
@@ -141,7 +140,7 @@ stats command would show the load). Candidate: move `mitra_link` to core 1.
 
 - RoboSketch app over BLE: works (user, 2026-12-25). First child try: plan ready (`MitraByj/head/CHILD_TRY.md`),
   postponed by the user.
-- Pushed (GitHub, 2026-12-25): the old copy `MitraByj/head/xiaozhi/` can now be removed (ask first).
+- Old copy `MitraByj/head/xiaozhi/` removed (MitraByj commit bd7cf12).
 - Eyes react to Kira's voice level (2026-12-25, `mitra_voice_level.h`: the AEC reference's loudness drives the talking
   bob and a slight widening): built + flashed, voice still works; the look NOT yet judged by a person.
 - Taking Xiaozhi updates: `git fetch upstream && git merge upstream/main`, conflicts only in the board lines of
