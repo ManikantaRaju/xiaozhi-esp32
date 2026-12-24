@@ -1,6 +1,6 @@
 // Mitra head: animated eyes that follow what Mitra is doing (the stage 8 sketch's eyes, head/mitra_head_s8/eyes.h,
-// moved into Xiaozhi). A full-screen canvas on LVGL's top layer over the stock chat UI, redrawn ~20 times a second
-// from an LVGL timer (runs in the LVGL task, display lock held).
+// moved into Xiaozhi). A full-screen canvas on LVGL's top layer over the stock chat UI, redrawn up to 20 times a
+// second (a frame equal to the last one is skipped) from an LVGL timer (runs in the LVGL task, display lock held).
 //
 // What drives them, every frame:
 // - Xiaozhi's device state: idle = calm, looking around, blinking (sleepy after 3 min); connecting = thinking (looking
@@ -29,6 +29,7 @@
 #include "settings.h"
 #include "mitra_motion.h"
 #include "mitra_voice_level.h"
+#include "mitra_cpu.h"
 
 class MitraEyesDisplay : public SpiLcdDisplay {
 public:
@@ -151,6 +152,8 @@ private:
     bool sub_user_ = false, sub_dirty_ = false, sub_shown_ = false;
     float sub_at_ = 0;
     uint16_t* buf_ = nullptr;
+    bool dry_ = false;                                      // Rect() only adds to sig_ (Frame: skip unchanged frames)
+    uint32_t sig_ = 0, drawn_sig_ = 0;
     std::mutex mu_;
     std::string emotion_ = "neutral";
     float emotion_at_ = 0, text_until_ = 0, think_until_ = 0;
@@ -158,6 +161,7 @@ private:
     // child's speech instead of ~1 s later when the server's text arrives (Gate A: eyes react <= 0.2 s)
     bool voice_ = false;
     float voice_start_ = 0, voice_end_ = 0, think_shown_ = 0, next_heap_ = 0;
+    MitraCpu cpu_;
     Face cur_;
     float next_blink_ = 0, blink_t_ = -1, next_glance_ = 0, gx_ = 0, gy_ = 0;
     float voice_lvl_ = 0;     // Kira's voice level, smoothed (fast up, slower down) - the talking bob follows it
@@ -353,7 +357,6 @@ private:
             else blink = std::fabs(1 - 2 * b) * 0.95f + 0.05f;
         }
 
-        memset(buf_, 0, W * H * 2);
         // talking: the eyes bob and open a little with Kira's real voice level (mitra_voice_level.h, 2026-12-25):
         // still in the pauses, bigger on loud words. Without a fresh level (no AEC reference) the old fixed rhythm.
         bool fresh = esp_timer_get_time() - g_mitra_voice_level_us.load(std::memory_order_relaxed) < 300000;
@@ -368,17 +371,29 @@ private:
         } else if (cur_.bob > 0) {
             bob = -std::fabs(sinf(now * 7)) * 3 * cur_.bob;
         }
-        DrawEye(CX_L, CY + bob, el, blink, true);
-        DrawEye(CX_R, CY + bob, er, blink, false);
-        if (cur_.cheeks > 0.3f) {
-            RoundRect(CX_L - 12 + (int)cur_.l.dx, CY + 26 + (int)cur_.l.dy, 24, 6, 3, PINK);
-            RoundRect(CX_R - 12 + (int)cur_.r.dx, CY + 26 + (int)cur_.r.dy, 24, 6, 3, PINK);
-        }
-        if (cur_.sweat > 0.5f) {
-            int y = CY - 26 + (int)fmodf(now * 14, 30);
-            Circle(CX_R + 30, y, 4, CYAN);
-            for (int k = 1; k <= 8; k++) Rect(CX_R + 30 - (8 - k) / 2, y - 4 - k, 8 - k + 1, 1, CYAN);   // drop tip
-        }
+        auto draw = [&] {
+            DrawEye(CX_L, CY + bob, el, blink, true);
+            DrawEye(CX_R, CY + bob, er, blink, false);
+            if (cur_.cheeks > 0.3f) {
+                RoundRect(CX_L - 12 + (int)cur_.l.dx, CY + 26 + (int)cur_.l.dy, 24, 6, 3, PINK);
+                RoundRect(CX_R - 12 + (int)cur_.r.dx, CY + 26 + (int)cur_.r.dy, 24, 6, 3, PINK);
+            }
+            if (cur_.sweat > 0.5f) {
+                int y = CY - 26 + (int)fmodf(now * 14, 30);
+                Circle(CX_R + 30, y, 4, CYAN);
+                for (int k = 1; k <= 8; k++) Rect(CX_R + 30 - (8 - k) / 2, y - 4 - k, 8 - k + 1, 1, CYAN);   // drop tip
+            }
+        };
+        // a frame that would come out the same as the last one is not drawn or sent (2026-12-24: the eyes took 50-60 %
+        // of core 1 redrawing an unchanged face 20 times a second; MitraCpu log): first only the shapes' signature
+        dry_ = true;
+        sig_ = 2166136261u;
+        draw();
+        dry_ = false;
+        if (sig_ == drawn_sig_) return;
+        drawn_sig_ = sig_;
+        memset(buf_, 0, W * H * 2);
+        draw();
         lv_obj_invalidate(canvas_);
     }
 
@@ -404,6 +419,7 @@ private:
                      (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
                      (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
                      (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_SPIRAM));
+            cpu_.Log();                                     // load per core over the same minute (mitra_cpu.h)
         }
     }
 
@@ -453,6 +469,11 @@ private:
         int x1 = std::min(W, x + w), y1 = std::min(H, y + h);
         x = std::max(0, x); y = std::max(0, y);
         c = Dim(c);
+        if (dry_) {                                         // signature only (FNV-1a over the clipped rectangle)
+            for (uint32_t v : {(uint32_t)x, (uint32_t)y, (uint32_t)x1, (uint32_t)y1, (uint32_t)c})
+                sig_ = (sig_ ^ v) * 16777619u;
+            return;
+        }
         for (int yy = y; yy < y1; yy++)
             for (int xx = x; xx < x1; xx++) buf_[yy * W + xx] = c;
     }

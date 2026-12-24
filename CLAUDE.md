@@ -41,6 +41,10 @@ server (`head/server`, Docker), docs. The old copy `MitraByj/head/xiaozhi/` is r
   `main/boards/mitra-head/config.json` repeats the settings only for Xiaozhi's release script `scripts/build.py`.
 - Backup build in Docker: `mitra/docker_build.sh` (header has the command; volumes `xiaozhi-src`, `xiaozhi-ccache`).
 - PC test (pure C++): `mitra/tests/test_grbl.cc`, command in its header.
+- Voice test without a person: `mitra/tools/say_test.py "Write A."` (Kokoro on the PC speaker, prints head + server log;
+  wake word with `--voice hf_alpha`, it misses now and then). Used 2026-12-24: first ink 2.1-2.2 s, "stop" mid-drawing
+  stops the C6 in 0.38 s (pen up), dotted style picked by the LLM, drawings end at (0, 93). Ink blobs at rest points =
+  the pen (user: ignore until the pen is changed).
 
 ## What is ours (everything else is upstream Xiaozhi)
 
@@ -48,7 +52,8 @@ server (`head/server`, Docker), docs. The old copy `MitraByj/head/xiaozhi/` is r
 - `config.h` – pins (as built): screen ST7735 1.8" 160x128 landscape (SCK 42, MOSI 41, CS 38, DC 40, RST 39; driven by
   Xiaozhi's ST7789 driver), I2S duplex BCLK 47 / WS 21 / amp DIN 3 / mic SD 14 (INMP441 + MAX98357A, no codec chip),
   motion link UART1 TX 2 (1k) / RX 1 at 115200, boot button 0, LED 48. Camera (OV2640): `mitra_camera.h`, on ONLY for a photo (start, settle 6 frames, JPEG to PSRAM, stop), upload in 4 KB parts; Xiaozhi's
-  `self.camera.take_photo` (hidden from the LLM). Built; whether it works on the head is not written down yet.
+  `self.camera.take_photo` (hidden from the LLM). WORKS (2026-12-24, voice "take a photo": park, photo ~1.4 s, saved
+  on the PC; whole turn 4.6 s).
 - `mitra_head_board.cc` – the board class: display, buttons, starts `MitraMotion` + `MitraAppLink`, voice MCP tools
   `self.mitra.draw_square / write_text / draw_picture / stop / park / get_status`, and the hidden
   `self.mitra.queue_lines` (the server's drawing engine sends planned lines in parts; hidden from the LLM by the patched
@@ -133,8 +138,13 @@ head cannot find the PC and nothing is heard. Head log "connect_failed" / "no an
 
 Core 0: Wi-Fi, BLE controller + NimBLE host, esp_timer, Xiaozhi main loop, `audio_input` (prio 8), our `mitra_link`
 (prio 4). Core 1: LVGL (prio 1, incl. the eyes), our `mitra_app` (prio 3). Floating: `audio_afe` (AEC / VAD / wake
-word, heaviest), `opus_codec`, `audio_output`, lwIP. Not measured yet (FreeRTOS run-time stats are enabled; a CPU
-stats command would show the load). Candidate: move `mitra_link` to core 1.
+word), `opus_codec`, `audio_output`, lwIP. MEASURED 2026-12-24 (`mitra_cpu.h`: log line `MitraCpu` once a minute next
+to `MitraHeap`, `MitraStack` = unused stack per task after 5 min): idle core0 30 % / core1 20-24 %, conversation core0
+41-53 % / core1 44-66 %; busiest audio_input ~30 %, taskLVGL 8-38 %, opus_codec ~14 %, audio_afe ~11 %; mitra_link
+~0 % (so NOT moved). Before the eyes skipped unchanged frames, taskLVGL alone was 50-60 % and core1 85-89 % in a
+conversation. Internal RAM (same day): free 52 KB idle / 43.5 KB in a conversation, lowest 13.8 KB = during a photo
+(was 6.4 KB) after `mitra_link`'s stack moved to PSRAM and the AEC measuring task ends after its 8 measurements.
+`mitra_app` keeps an internal stack (it calls NimBLE; not testable without the phone).
 
 ## Open items
 
@@ -142,6 +152,6 @@ stats command would show the load). Candidate: move `mitra_link` to core 1.
   postponed by the user.
 - Old copy `MitraByj/head/xiaozhi/` removed (MitraByj commit bd7cf12).
 - Eyes react to Kira's voice level (2026-12-25, `mitra_voice_level.h`: the AEC reference's loudness drives the talking
-  bob and a slight widening): built + flashed, voice still works; the look NOT yet judged by a person.
+  bob and a slight widening): judged fine by the user (2026-12-24, seen before the unchanged-frame skip went in).
 - Taking Xiaozhi updates: `git fetch upstream && git merge upstream/main`, conflicts only in the board lines of
   `main/Kconfig.projbuild` / `main/CMakeLists.txt`; rebuild clean; keep the server's patched files (`MitraByj/head/server/patched/`) in step.

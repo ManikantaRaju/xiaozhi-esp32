@@ -10,6 +10,7 @@
 #include <esp_log.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
+#include <freertos/idf_additions.h>
 #include <mutex>
 #include <string>
 #include <string_view>
@@ -70,7 +71,12 @@ public:
         ESP_ERROR_CHECK(uart_driver_install(MITRA_LINK_UART, 2048, 1024, 0, nullptr, 0));
         ESP_ERROR_CHECK(uart_param_config(MITRA_LINK_UART, &cfg));
         ESP_ERROR_CHECK(uart_set_pin(MITRA_LINK_UART, MITRA_LINK_TX, MITRA_LINK_RX, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE));
-        xTaskCreatePinnedToCore([](void* p) { static_cast<MitraMotion*>(p)->Loop(); }, "mitra_link", 6144, this, 4, nullptr, 0);
+        // stack in PSRAM (2026-12-24): internal RAM is the tight one (lowest free 6.4 KB around a photo); this task only
+        // talks UART and plans lines (no flash access, which a PSRAM stack would not survive). Used ~1.6 KB of 6 KB.
+        if (xTaskCreatePinnedToCoreWithCaps([](void* p) { static_cast<MitraMotion*>(p)->Loop(); }, "mitra_link", 6144,
+                                            this, 4, nullptr, 0, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS)
+            xTaskCreatePinnedToCore([](void* p) { static_cast<MitraMotion*>(p)->Loop(); }, "mitra_link", 6144, this, 4,
+                                    nullptr, 0);
     }
 
     // ---------------- planning (validates everything before anything is sent) ----------------

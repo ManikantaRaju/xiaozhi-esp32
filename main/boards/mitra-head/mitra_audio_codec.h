@@ -148,7 +148,7 @@ private:
         float* m = (float*)heap_caps_malloc(N * sizeof(float), MALLOC_CAP_SPIRAM);
         float* r = (float*)heap_caps_malloc(N * sizeof(float), MALLOC_CAP_SPIRAM);
         if (!m || !r) { vTaskDelete(nullptr); return; }
-        while (true) {
+        for (bool last = false; !last;) {
             ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
             measuring_ = true;
             float er = 0, em = 0;
@@ -161,6 +161,8 @@ private:
             if (ref_db < -45) {
                 ESP_LOGI("MitraAEC", "measure skipped: reference too quiet (%.0f dBFS)", ref_db);
                 measuring_ = false;
+                std::lock_guard<std::mutex> l(mutex_);
+                last = measures_left_ == 0;
                 continue;
             }
             int best = 0; float bc = -2, second = -2; int best2 = 0;
@@ -178,7 +180,21 @@ private:
                      "mic %.0f dBFS, ref %.0f dBFS) -> set MITRA_AEC_REF_DELAY_MS to about %.0f",
                      lag_ms, bc, second, best2 / 4.0f, mic_db, ref_db, MITRA_AEC_REF_DELAY_MS + lag_ms);
             measuring_ = false;
+            std::lock_guard<std::mutex> l(mutex_);
+            last = measures_left_ == 0;
         }
+        // all kMeasures done (2026-12-24): no capture can start again, so the buffers and this task's 4 KB internal
+        // stack go back (measure_task_ stays set: StartEchoMeasure never restarts it, nothing notifies it any more)
+        {
+            std::lock_guard<std::mutex> l(mutex_);
+            heap_caps_free(cap_mic_);
+            heap_caps_free(cap_ref_);
+            cap_mic_ = cap_ref_ = nullptr;
+        }
+        heap_caps_free(m);
+        heap_caps_free(r);
+        ESP_LOGI("MitraAEC", "echo measurements done, task ended");
+        vTaskDelete(nullptr);
     }
 
     std::vector<int16_t> ref_, mic_;
