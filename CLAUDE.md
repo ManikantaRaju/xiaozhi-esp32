@@ -87,7 +87,7 @@ not edit it; this fork is the source of truth.
 - `mitra_app_link.h` + `mitra_grbl.h` – RoboSketch app over BLE: Nordic UART service advertised as "Mitra",
   GRBL-style (one `ok` per line, `!` / Ctrl-X = stop + banner, `M2` = park and answer when finished, 2 min silence
   mid-job = stop). App settings: Mitra preset, then paper 210 x 144 and reply timeout 300 s (`mitra/APP_LINK.md`).
-  Built, NOT yet tested with the app on the head.
+  WORKS with the app on the head (user, 2026-12-25).
 - Also ours: the board entry in `main/Kconfig.projbuild` + `main/CMakeLists.txt` (keep when merging upstream),
   `CMakeLists.txt` (defaults + Windows fix), `sdkconfig.defaults.mitra`, `.gitattributes`, `mitra/`.
 
@@ -138,9 +138,10 @@ stats command would show the load). Candidate: move `mitra_link` to core 1.
 
 ## Open items
 
-- Test the RoboSketch app link on the head (connect, gallery drawing, Cancel mid-drawing, disconnect), and voice with
-  BLE on next to Wi-Fi.
+- RoboSketch app over BLE: works (user, 2026-12-25). First child try: plan ready (`MitraByj/head/CHILD_TRY.md`),
+  postponed by the user.
 - Push this fork to GitLab; then remove `MitraByj/head/xiaozhi/` (old copy).
-- Eyes ideas not done: react to the voice level (the talking bob is a fixed rhythm).
+- Eyes react to Kira's voice level (2026-12-25, `mitra_voice_level.h`: the AEC reference's loudness drives the talking
+  bob and a slight widening): built + flashed, voice still works; the look NOT yet judged by a person.
 - Taking Xiaozhi updates: `git fetch upstream && git merge upstream/main`, conflicts only in the board lines of
   `main/Kconfig.projbuild` / `main/CMakeLists.txt`; rebuild clean; keep the server's patched files (`MitraByj/head/server/patched/`) in step.

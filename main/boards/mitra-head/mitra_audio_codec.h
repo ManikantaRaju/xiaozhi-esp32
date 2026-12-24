@@ -15,6 +15,8 @@
 #include <cstdlib>
 #include <esp_heap_caps.h>
 #include <esp_log.h>
+#include <esp_timer.h>
+#include "mitra_voice_level.h"
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 
@@ -64,9 +66,11 @@ protected:
         mic_.resize(frames);
         int got = MicRead(mic_.data(), frames);
         std::lock_guard<std::mutex> lock(mutex_);
+        float ref_sq = 0;
         for (int i = 0; i < frames; i++) {
             dest[2 * i] = i < got ? mic_[i] : 0;
             dest[2 * i + 1] = read_ < write_ ? ref_[read_++] : 0;     // what the speaker played (silence if nothing)
+            ref_sq += (float)dest[2 * i + 1] * dest[2 * i + 1];
             if (cap_n_ < kCapLen) {                                     // echo-delay measurement (see Measure)
                 cap_mic_[cap_n_] = dest[2 * i];
                 cap_ref_[cap_n_] = dest[2 * i + 1];
@@ -74,6 +78,12 @@ protected:
             }
         }
         if (read_ == write_) read_ = write_ = 0;
+        if (frames > 0) {
+            // Kira's loudness for the eyes (mitra_voice_level.h): -45 dBFS -> 0 .. -12 dBFS -> 1
+            float db = 10 * log10f(ref_sq / frames + 1e-3f) - 90.3f;
+            g_mitra_voice_level.store(std::fmax(0.f, std::fmin(1.f, (db + 45.f) / 33.f)), std::memory_order_relaxed);
+            g_mitra_voice_level_us.store(esp_timer_get_time(), std::memory_order_relaxed);
+        }
         return samples;
     }
 

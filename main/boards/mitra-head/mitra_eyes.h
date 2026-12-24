@@ -28,6 +28,7 @@
 #include "display/lcd_display.h"
 #include "settings.h"
 #include "mitra_motion.h"
+#include "mitra_voice_level.h"
 
 class MitraEyesDisplay : public SpiLcdDisplay {
 public:
@@ -159,6 +160,7 @@ private:
     float voice_start_ = 0, voice_end_ = 0, think_shown_ = 0, next_heap_ = 0;
     Face cur_;
     float next_blink_ = 0, blink_t_ = -1, next_glance_ = 0, gx_ = 0, gy_ = 0;
+    float voice_lvl_ = 0;     // Kira's voice level, smoothed (fast up, slower down) - the talking bob follows it
     float idle_since_ = 0, reaction_until_ = 0;
     int last_state_ = -1;
     uint32_t seen_jobs_ = 0;
@@ -352,9 +354,22 @@ private:
         }
 
         memset(buf_, 0, W * H * 2);
-        float bob = cur_.bob > 0 ? -std::fabs(sinf(now * 7)) * 3 * cur_.bob : 0;
-        DrawEye(CX_L, CY + bob, cur_.l, blink, true);
-        DrawEye(CX_R, CY + bob, cur_.r, blink, false);
+        // talking: the eyes bob and open a little with Kira's real voice level (mitra_voice_level.h, 2026-12-25):
+        // still in the pauses, bigger on loud words. Without a fresh level (no AEC reference) the old fixed rhythm.
+        bool fresh = esp_timer_get_time() - g_mitra_voice_level_us.load(std::memory_order_relaxed) < 300000;
+        float raw = fresh ? g_mitra_voice_level.load(std::memory_order_relaxed) : 0.f;
+        voice_lvl_ = raw > voice_lvl_ ? voice_lvl_ + (raw - voice_lvl_) * 0.7f : voice_lvl_ * 0.6f;
+        float bob = 0;
+        Eye el = cur_.l, er = cur_.r;
+        if (state == kDeviceStateSpeaking && fresh && cur_.bob > 0) {
+            bob = -voice_lvl_ * 5 * cur_.bob;
+            el.h *= 1 + 0.10f * voice_lvl_;
+            er.h *= 1 + 0.10f * voice_lvl_;
+        } else if (cur_.bob > 0) {
+            bob = -std::fabs(sinf(now * 7)) * 3 * cur_.bob;
+        }
+        DrawEye(CX_L, CY + bob, el, blink, true);
+        DrawEye(CX_R, CY + bob, er, blink, false);
         if (cur_.cheeks > 0.3f) {
             RoundRect(CX_L - 12 + (int)cur_.l.dx, CY + 26 + (int)cur_.l.dy, 24, 6, 3, PINK);
             RoundRect(CX_R - 12 + (int)cur_.r.dx, CY + 26 + (int)cur_.r.dy, 24, 6, 3, PINK);
