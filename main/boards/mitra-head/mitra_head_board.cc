@@ -84,7 +84,8 @@ private:
         // busy is a normal answer, not a tool error: the server wraps errors in its own text (it was Chinese and turned
         // the whole conversation Chinese, 2026-11-28) and the LLM handles a plain sentence better
         if (!busy.empty()) return std::string("Not started: I am still drawing (" + busy + "). Ask the child to wait a moment.");
-        return say;
+        // 2026-12-24: with only "Writing MITRA now." gemma said "I just wrote the word Mitra" 2 s into a 35 s drawing
+        return say + " It has only started and is NOT finished yet: say you are doing it now, never that it is done.";
     }
 
     void InitializeTools() {

@@ -66,7 +66,8 @@ not edit it; this fork is the source of truth.
   for the eyes); 48-line stream queue (`StreamBegin/Push/End/Wait`) = backpressure for the app. One job at a time:
   voice and app answer "busy" to each other. Robot coordinates in mm: AREA x -105..105, y 89.5..228 (the robot is the **v9** build, board variant
   `v9_on_v8`, since 2026-12-17; v8 was y 192..336). Motion-board firmware deployed from the repo 2026-12-24
-  (backup of the old one: `C:\MitraLearn\backups\motion_board_2026-12-24`).
+  (backup of the old one: `C:\MitraLearn\backups\motion_board_2026-12-24`); same night faster lift + lines in
+  `variants/v9_on_v8.py` (MITRA 30 mm 53.8 -> 34.2 s; paper check on a fresh sheet OK 2026-12-24) and link UART rxbuf 2048.
 - `write_text` style `dotted` (2026-12-09, built, not run on the robot): dots along the strokes (`DotsLines`,
   every max(3, 0.13 x size) mm) sent as link command `DOTS` (motion board: pen taps at hop height, `hop_frac` /
   `tap_ms` set on the board). Text up to 12 characters. PC test: `mitra/tests/test_plan.cc` (stubs in
@@ -109,7 +110,13 @@ sleep while Mitra runs (a standby reset the GPU: Whisper, gemma and Kokoro all f
 (`providers/asr/mitra_text.py`: wake word removed, lone letter / number -> "Write X"; since 2026-12-23 also: Kira's own
 words heard back = dropped (echo filter), one unclear word while Kira speaks = "Stop", "Nein" -> nine, "think ... rhyme" ->
 sing, Whisper hallucinations ("Thank you" x n, faint clips) dropped; server ASR minimum 0.72 s in `patched/asr_base.py`). Lessons: `head/server/lesson/`
-(engine + `golden_demo.yaml`, LLM tool `mitra_lesson`, demo mode `mitra_lesson_autostart`). `self.mitra.draw_picture`
+(engine + `golden_demo.yaml`, LLM tool `mitra_lesson`, demo mode `mitra_lesson_autostart`). Since 2026-12-24 also
+`counting` / `addition` / `takeaway` / `numbers` / `letters` (maths and tracing drawings planned on the server, `lesson/mathdraw.py`, sent via
+queue_lines; PC tests `lesson/test_lesson.py`; each run live end to end by PC-speaker voice, not with a child). Server
+shortcuts without the LLM (`lesson/runner.py`): stop, bye, plain "write X", a lesson asked for by name, one unclear
+word -> "say it again"; the exit tool closes only after a real goodbye (`patched/handle_exit_intent.py`). Server VAD
+also takes loud / soft-but-speechy chunks as voice (`patched/silero.py`: short words through the v9 mic scored as
+noise). `self.mitra.draw_picture`
 is hidden from the LLM (mitra_draw draws the same). Week report: `MitraByj/head/GATE_A.md`. **No PC address is built in (since 2026-12-18)**: DHCP keeps moving the PC and the TP-Link router would not keep a
 reservation. The head finds the PC itself: `mitra_discover.h` broadcasts `MITRA-DISCOVER` on UDP 19001 when Wi-Fi is up
 (5 quick tries, then every 10 s for 30 min; found late with a new address = one restart), the PC answers
