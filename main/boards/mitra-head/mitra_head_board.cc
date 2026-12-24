@@ -14,6 +14,7 @@
 #include "mitra_app_link.h"
 #include "mitra_eyes.h"
 #include "mitra_discover.h"
+#include "mitra_camera.h"
 
 #include <esp_log.h>
 #include <esp_lcd_panel_vendor.h>
@@ -203,6 +204,9 @@ private:
             });
     }
 
+    // Camera (2026-12-25, camera review phase 2): on only for a photo (mitra_camera.h), self.camera.take_photo.
+    MitraCamera camera_;
+
 public:
     MitraHeadBoard() : boot_button_(BOOT_BUTTON_GPIO) {
         InitializeSpi();
@@ -229,6 +233,10 @@ public:
 
     virtual Display* GetDisplay() override {
         return display_;
+    }
+
+    virtual Camera* GetCamera() override {
+        return &camera_;
     }
 };
 
