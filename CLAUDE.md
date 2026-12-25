@@ -55,7 +55,8 @@ server (`head/server`, Docker), docs. The old copy `MitraByj/head/xiaozhi/` is r
   motion link UART1 TX 2 (1k) / RX 1 at 115200, boot button 0, LED 48. Camera (OV2640): `mitra_camera.h`, on ONLY for a photo (start, settle 6 frames, JPEG to PSRAM, stop), upload in 4 KB parts; Xiaozhi's
   `self.camera.take_photo` (hidden from the LLM). WORKS (2026-12-24, voice "take a photo": park, photo ~1.4 s, saved
   on the PC; whole turn 4.6 s). The server also saves `<photo>_page.jpg` = the sheet straightened top-down (MitraByj
-  `head/server/mitra_camera/`, sees ~73 % of the sheet) and answers "too dark" for an unlit room. JPEG quality 6.
+  `head/server/mitra_camera/`, sees ~73 % of the sheet) and answers "too dark" for an unlit room. JPEG quality 6. "Did you draw it?" = photo + check of the last write_text
+  against the ink (drawn / partly / not at all; cannot tell which letter; MitraByj CLAUDE.md "HEAD CAMERA").
 - `mitra_head_board.cc` – the board class: display, buttons, starts `MitraMotion` + `MitraAppLink`, voice MCP tools
   `self.mitra.draw_square / write_text / draw_picture / stop / park / get_status`, and the hidden
   `self.mitra.queue_lines` (the server's drawing engine sends planned lines in parts; hidden from the LLM by the patched
