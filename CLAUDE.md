@@ -160,5 +160,9 @@ conversation. Internal RAM (same day): free 52 KB idle / 43.5 KB in a conversati
 - Old copy `MitraByj/head/xiaozhi/` removed (MitraByj commit bd7cf12).
 - Eyes react to Kira's voice level (2026-12-25, `mitra_voice_level.h`: the AEC reference's loudness drives the talking
   bob and a slight widening): judged fine by the user (2026-12-24, seen before the unchanged-frame skip went in).
+- Xiaozhi v2.6.1 trial merge (2026-12-25): branch `upstream-merge-test` (pushed, NOT merged into `mitra`; worktree
+  `C:\MitraLearn\xiaozhi\xiaozhi-merge`): no conflicts, builds, on the head wake word / replies / write / stop / photo
+  all work, BUT the photo upload is ~4x slower (4.4 s for ~200 KB vs 0.9-1.2 s on `mitra`, same sdkconfig, same
+  esp-ml307): cause not found yet. The head runs `mitra` again.
 - Taking Xiaozhi updates: `git fetch upstream && git merge upstream/main`, conflicts only in the board lines of
   `main/Kconfig.projbuild` / `main/CMakeLists.txt`; rebuild clean; keep the server's patched files (`MitraByj/head/server/patched/`) in step.
