@@ -190,12 +190,12 @@ public:
         return w;
     }
 
-    // centred on the zone centre, laid out left to right for the child
+    // centred on (cx, cy) (default: the zone centre), laid out left to right for the child
     static bool PlanText(const std::string& text, float size, std::vector<std::string>& out, std::string& err,
-                         bool dotted = false) {
+                         bool dotted = false, float cx = CX, float cy = CY) {
         for (char c : text)
             if (c != ' ' && !Find(std::string(1, (char)toupper(c)))) { err = std::string("I can only write letters and numbers, not '") + c + "'"; return false; }
-        float x = CX + TextWidth(text, size) / 2, y = CY + size / 2, gap = 0.25f * size;
+        float x = cx + TextWidth(text, size) / 2, y = cy + size / 2, gap = 0.25f * size;
         for (char c : text) {
             if (c == ' ') { x -= 0.5f * size + gap; continue; }
             std::string one(1, (char)toupper(c));

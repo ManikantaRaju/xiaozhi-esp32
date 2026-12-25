@@ -112,10 +112,15 @@ private:
             "children learn them. Use for 'write A', 'write my name', 'write 123'. text = up to 12 letters, digits or spaces. "
             "size = letter height in mm (10..60, 30 is good). style = 'solid' (default) or 'dotted': dots along the "
             "letters for the child to trace over with a pencil (use when the child wants to practise writing it). "
-            "Starts at once; tell the child what you are writing.",
+            "Leave x and y out: the server picks a clean place on the paper. Starts at once; tell the child what you are "
+            "writing.",
             PropertyList({Property("text", kPropertyTypeString),
                           Property("size", kPropertyTypeInteger, 30, 10, 60),
-                          Property("style", kPropertyTypeString, std::string("solid"))}),
+                          Property("style", kPropertyTypeString, std::string("solid")),
+                          // centre of the text in robot mm (2026-12-25: the server writes on clean paper, MitraByj
+                          // head/server/mitra_camera/place.py); y = 0: the paper's centre as before
+                          Property("x", kPropertyTypeInteger, 0, -105, 105),
+                          Property("y", kPropertyTypeInteger, 0, 0, 228)}),
             [](const PropertyList& p) -> ToolResult {
                 std::string t = p["text"].value<std::string>();
                 int size = p["size"].value<int>();
@@ -125,7 +130,9 @@ private:
                 if (t.empty() || t.size() > 12) return std::unexpected("text must be 1 to 12 characters");
                 std::vector<std::string> lines;
                 std::string err;
-                if (!MitraMotion::PlanText(t, size, lines, err, dotted)) return std::unexpected(err);
+                int y = p["y"].value<int>();
+                float cx = y ? (float)p["x"].value<int>() : MitraMotion::CX, cy = y ? (float)y : MitraMotion::CY;
+                if (!MitraMotion::PlanText(t, size, lines, err, dotted, cx, cy)) return std::unexpected(err);
                 return StartJob(std::move(lines), (dotted ? "dotting " : "writing ") + t,
                                 dotted ? "Writing " + t + " in dots for you to trace." : "Writing " + t + " now.");
             });

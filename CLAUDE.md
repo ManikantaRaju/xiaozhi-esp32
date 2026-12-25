@@ -57,6 +57,8 @@ server (`head/server`, Docker), docs. The old copy `MitraByj/head/xiaozhi/` is r
   on the PC; whole turn 4.6 s). The server also saves `<photo>_page.jpg` = the sheet straightened top-down (MitraByj
   `head/server/mitra_camera/`, sees ~73 % of the sheet) and answers "too dark" for an unlit room. JPEG quality 6. "Did you draw it?" = photo + check of the last write_text
   against the ink (drawn / partly / not at all; cannot tell which letter; MitraByj CLAUDE.md "HEAD CAMERA").
+  `write_text` takes x, y (text centre, mm; y = 0 = the paper's centre): the server writes free drawings on a clean
+  place found in a photo (MitraByj `mitra_camera/place.py`, "new paper" clears its memory).
 - `mitra_head_board.cc` – the board class: display, buttons, starts `MitraMotion` + `MitraAppLink`, voice MCP tools
   `self.mitra.draw_square / write_text / draw_picture / stop / park / get_status`, and the hidden
   `self.mitra.queue_lines` (the server's drawing engine sends planned lines in parts; hidden from the LLM by the patched
