@@ -41,6 +41,8 @@ server (`head/server`, Docker), docs. The old copy `MitraByj/head/xiaozhi/` is r
   `main/boards/mitra-head/config.json` repeats the settings only for Xiaozhi's release script `scripts/build.py`.
 - Backup build in Docker: `mitra/docker_build.sh` (header has the command; volumes `xiaozhi-src`, `xiaozhi-ccache`).
 - PC test (pure C++): `mitra/tests/test_grbl.cc`, command in its header.
+- ALL PC tests at once (head C++ in the IDF Docker image + MitraByj server Python tests): `bash mitra/tools/run_tests.sh`
+  (`py` = Python only), ~11 s; it caught a missing PC stub on its first run (2026-12-25).
 - Voice test without a person: `mitra/tools/say_test.py "Write A."` (Kokoro on the PC speaker, prints head + server log;
   wake word with `--voice hf_alpha`, it misses now and then). Used 2026-12-24: first ink 2.1-2.2 s, "stop" mid-drawing
   stops the C6 in 0.38 s (pen up), dotted style picked by the LLM, drawings end at (0, 93). 30 min run the same evening

@@ -59,6 +59,15 @@ int main(int argc, char** argv) {
     // too wide for the paper still fails in dotted mode
     std::vector<std::string> big;
     assert(!MitraMotion::PlanText("MITRAMITRA", 60, big, err, true));
+    // write_text at a clean place (x, y = the text's centre, 2026-12-25): the same lines, moved by (x - CX, y - CY)
+    std::vector<std::string> mid, moved;
+    assert(MitraMotion::PlanText("A", 30, mid, err) && MitraMotion::PlanText("A", 30, moved, err, false, 50, 200));
+    assert(mid.size() == moved.size());
+    float ax, ay, bx, by;
+    assert(sscanf(mid[0].c_str(), "STROKE %f %f", &ax, &ay) == 2 && sscanf(moved[0].c_str(), "STROKE %f %f", &bx, &by) == 2);
+    assert(std::fabs(bx - ax - (50 - MitraMotion::CX)) < 0.11f && std::fabs(by - ay - (200 - MitraMotion::CY)) < 0.11f);
+    // ... and a place where the text would leave the paper is refused
+    assert(!MitraMotion::PlanText("A", 30, moved, err, false, 100, 200));
 
     // the stop shortcut (what the child said -> stop at once)
     const char* yes[] = {"Stop.", "Stop!", "Hey Kira, stop.", "Hekira stop it", "Mitra, stop please.", "Stop, stop, stop!",
