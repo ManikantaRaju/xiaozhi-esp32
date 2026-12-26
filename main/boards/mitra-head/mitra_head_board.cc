@@ -17,6 +17,8 @@
 #include "mitra_camera.h"
 
 #include <esp_log.h>
+#include <esp_system.h>
+#include "mitra_diag.h"
 #include <esp_lcd_panel_vendor.h>
 #include <esp_lcd_panel_io.h>
 #include <esp_lcd_panel_ops.h>
@@ -183,6 +185,30 @@ private:
                 return StartJob({"PARK"}, "parking", "Moving my arms out of the way.");
             });
 
+        // Internal: the voice server asks for this report each time the head connects (hidden from the LLM,
+        // head/server/patched/mcp_executor.py) and keeps it (data/mitra_diag.log).
+        mcp.AddTool("self.mitra.diag",
+            "[internal] Start-up reason and recent events of the head. Never call this yourself.",
+            PropertyList(), [](const PropertyList&) -> ToolResult {
+                char b[160];
+                snprintf(b, sizeof(b), "internal heap %u B (lowest %u), psram %u B, motion board %s, %s",
+                         (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                         (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
+                         (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
+                         MitraMotion::Get().Connected() ? "connected" : "NOT answering",
+                         MitraMotion::Get().Busy() ? "drawing" : "idle");
+                return MitraDiag::Get().Report(b);
+            });
+
+        mcp.AddTool("self.mitra.resume",
+            "Carry on with the drawing that was stopped (the child said stop, then 'carry on', 'go on', 'keep going', "
+            "'continue'). Starts at once from where it stopped.",
+            PropertyList(), [](const PropertyList&) -> ToolResult {
+                std::string why = MitraMotion::Get().Resume();
+                if (!why.empty()) return std::unexpected(why);
+                return std::string("Carrying on with the drawing now. It is NOT finished yet.");
+            });
+
         mcp.AddTool("self.mitra.get_status",
             "Is the robot still drawing, and how did the last drawing go?",
             PropertyList(), [](const PropertyList&) -> ToolResult {
@@ -216,6 +242,7 @@ private:
 
 public:
     MitraHeadBoard() : boot_button_(BOOT_BUTTON_GPIO) {
+        MitraDiag::Get().SetBoot(ResetReason());
         InitializeSpi();
         InitializeLcdDisplay();
         InitializeButtons();
@@ -223,6 +250,22 @@ public:
         MitraMotion::Get().Start();
         MitraAppLink::Get().Start();       // RoboSketch app over BLE (moved here from the motion board)
         InitializeTools();
+    }
+
+    static const char* ResetReason() {
+        switch (esp_reset_reason()) {
+            case ESP_RST_POWERON: return "power on";
+            case ESP_RST_SW: return "software restart";
+            case ESP_RST_PANIC: return "CRASH (panic)";
+            case ESP_RST_INT_WDT: return "CRASH (interrupt watchdog)";
+            case ESP_RST_TASK_WDT: return "CRASH (task watchdog)";
+            case ESP_RST_WDT: return "CRASH (watchdog)";
+            case ESP_RST_BROWNOUT: return "POWER DIP (brownout)";
+            case ESP_RST_DEEPSLEEP: return "deep sleep";
+            case ESP_RST_EXT: return "reset pin";
+            case ESP_RST_USB: return "USB reset (flashing / monitor)";
+            default: return "other";
+        }
     }
 
     virtual Led* GetLed() override {

@@ -17,6 +17,7 @@
 #include "board.h"
 #include "camera.h"
 #include "config.h"
+#include "mitra_diag.h"
 #include "system_info.h"
 
 class MitraCamera : public Camera {
@@ -49,6 +50,7 @@ public:
         esp_err_t err = esp_camera_init(&c);
         if (err != ESP_OK) {
             ESP_LOGE(TAG, "camera init failed: 0x%x", err);
+            MitraDiag::Get().Note("camera init failed 0x%x", err);
             return false;
         }
         if (sensor_t* s = esp_camera_sensor_get()) {
@@ -118,6 +120,7 @@ public:
                     write_all((const uint8_t*)tail.data(), tail.size());
         if (!sent) {
             ESP_LOGE(TAG, "upload failed (internal heap free %u)", (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+            MitraDiag::Get().Note("photo upload failed, internal heap %u", (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
             http->Close();
             return std::unexpected("photo upload failed");
         }

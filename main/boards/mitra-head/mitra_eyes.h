@@ -30,6 +30,7 @@
 #include "mitra_motion.h"
 #include "mitra_voice_level.h"
 #include "mitra_cpu.h"
+#include "mitra_diag.h"
 
 class MitraEyesDisplay : public SpiLcdDisplay {
 public:
@@ -162,6 +163,7 @@ private:
     bool voice_ = false;
     float voice_start_ = 0, voice_end_ = 0, think_shown_ = 0, next_heap_ = 0;
     MitraCpu cpu_;
+    unsigned low_noted_ = 1u << 30;
     Face cur_;
     float next_blink_ = 0, blink_t_ = -1, next_glance_ = 0, gx_ = 0, gy_ = 0;
     float voice_lvl_ = 0;     // Kira's voice level, smoothed (fast up, slower down) - the talking bob follows it
@@ -420,6 +422,11 @@ private:
                      (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
                      (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_SPIRAM));
             cpu_.Log();                                     // load per core over the same minute (mitra_cpu.h)
+            unsigned low = (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL);
+            if (low < low_noted_ && low < 20000) {         // a new low of the internal heap: into the report
+                low_noted_ = low;
+                MitraDiag::Get().Note("internal heap low point %u B", low);
+            }
         }
     }
 

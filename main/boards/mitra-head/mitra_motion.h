@@ -46,6 +46,7 @@ struct MitraPsramAlloc {
 using MitraLine = std::basic_string<char, std::char_traits<char>, MitraPsramAlloc<char>>;
 
 #include "config.h"
+#include "mitra_diag.h"
 #include "mitra_glyphs.h"
 
 class MitraMotion {
@@ -214,6 +215,20 @@ public:
         AddReady(job_);
         what_ = what;
         result_ = "";
+        resume_.clear();
+        return "";
+    }
+
+    // "Carry on" after "stop" (2026-12-26, idea from the Ductus plotter's "start from point"): the rest of the last
+    // stopped voice / server drawing, from the start of the stroke it stopped in. "" = started, else why not.
+    std::string Resume() {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!job_.empty() || running_ || open_) return "busy: still drawing " + what_;
+        if (resume_.empty()) return "there is no stopped drawing to carry on with";
+        job_.swap(resume_);
+        resume_.clear();
+        what_ = resume_what_;
+        result_ = "";
         return "";
     }
 
@@ -227,6 +242,7 @@ public:
         open_ = true;
         what_ = what;
         result_ = "";
+        resume_.clear();                     // the app's drawing: a stopped voice drawing is not carried on after it
         return "";
     }
     bool StreamPush(const std::string& line, std::string& why) {
@@ -283,6 +299,7 @@ public:
         AddReady(job_);
         what_ = what;
         result_ = "";
+        resume_.clear();
         return "";
     }
 
@@ -332,6 +349,14 @@ private:
     Lines job_;                           // lines waiting for the link task (a whole job, or an open stream)
     bool open_ = false;                   // stream job: more lines may come
     Lines staged_;                        // a server drawing while its parts arrive
+    // for "carry on" (Resume): a copy of the running job (not the app's stream), which of its lines the C6 finished
+    // (link task only), and the rest of a stopped job with its name
+    Lines hist_;
+    std::vector<bool> done_;
+    std::deque<std::pair<uint32_t, size_t>> sent_;     // id -> hist_ index, lines the C6 took but has not finished
+    size_t taken_ = 0;
+    Lines resume_;
+    std::string resume_what_;
     std::string what_, result_;
     bool running_ = false;
     volatile bool stop_ = false, connected_ = false;
@@ -387,7 +412,10 @@ private:
                 bool full = len_ > 0;
                 len_ = 0;
                 if (full) {
-                    if (!strncmp(line_, "MITRA-C6", 8)) connected_ = true;   // the C6's HELLO reply
+                    if (!strncmp(line_, "MITRA-C6", 8)) {          // the C6's HELLO reply
+                        if (!connected_) MitraDiag::Get().Note("motion board: %.60s", line_);
+                        connected_ = true;
+                    }
                     return true;
                 }
                 continue;
@@ -405,10 +433,20 @@ private:
             bool go = false;
             {
                 std::lock_guard<std::mutex> lock(mutex_);
-                if (!job_.empty() || open_) { what = what_; running_ = true; go = true; }
+                if (!job_.empty() || open_) {
+                    what = what_;
+                    running_ = true;
+                    go = true;
+                    if (open_) hist_.clear();     // a stream (the app) is not carried on
+                    else hist_ = job_;
+                    done_.assign(hist_.size(), false);
+                    sent_.clear();
+                    taken_ = 0;
+                }
             }
             if (go) {
                 std::string r = Run(what);
+                MitraDiag::Get().Note("%s", r.c_str());
                 std::lock_guard<std::mutex> lock(mutex_);
                 result_ = r;
                 end_ = r.find(": stopped") != std::string::npos ? End::Stopped
@@ -428,6 +466,29 @@ private:
         }
     }
 
+    // after a stop: the job from the start of the stroke it stopped in (a stroke cut into STROKE + CONT lines goes back
+    // to its STROKE: the pen retraces a little), with the last SPEED before it; nothing if no drawing is left
+    void KeepRest(const std::string& what) {
+        size_t r = 0;
+        while (r < hist_.size() && done_[r]) r++;
+        auto starts = [&](size_t i, const char* p) { return hist_[i].compare(0, strlen(p), p) == 0; };
+        while (r > 0 && r < hist_.size() && starts(r, "CONT ")) r--;
+        bool drawing = false;
+        for (size_t i = r; i < hist_.size() && !drawing; i++)
+            drawing = starts(i, "STROKE ") || starts(i, "CONT ") || starts(i, "DOTS ") || starts(i, "SQUARE ");
+        std::lock_guard<std::mutex> lock(mutex_);
+        resume_.clear();
+        if (!drawing) return;
+        for (size_t i = r; i-- > 0;)
+            if (starts(i, "SPEED ")) { resume_.push_back(hist_[i]); break; }
+        resume_.insert(resume_.end(), hist_.begin() + r, hist_.end());
+        const std::string tag = " (carried on)";
+        resume_what_ = what.size() >= tag.size() && what.compare(what.size() - tag.size(), tag.size(), tag) == 0
+                           ? what : what + tag;
+        ESP_LOGI(TAG, "%s: %u of %u lines left to carry on", what.c_str(), (unsigned)(hist_.size() - r),
+                 (unsigned)hist_.size());
+    }
+
     // next line of the job: false = none waiting now; *done = none waiting and none will come
     bool Take(std::string& line, bool* done) {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -445,15 +506,16 @@ private:
         uint32_t await_id = 0, first_id = next_id_, t0 = Ms(), last_rx = Ms(), next_ping = Ms(), sent = 0;
         uint32_t ping_seq = 0, next_status = Ms();
         bool retry_after_done = false, inked = false;
+        size_t cur_idx = 0;
         stop_ = false;
         ESP_LOGI(TAG, "%s: started", what.c_str());
         while (true) {
             uint32_t now = Ms();
-            if (stop_) { stop_ = false; Send("STOP"); return what + ": stopped"; }
+            if (stop_) { stop_ = false; Send("STOP"); KeepRest(what); return what + ": stopped"; }
             if ((int32_t)(now - next_ping) >= 0) { next_ping = now + 1000; Send("PING " + std::to_string(++ping_seq)); }
             // for the eyes; every 100 ms until the pen first touches the paper (time to first ink, below)
             if ((int32_t)(now - next_status) >= 0) { next_status = now + (inked ? 300 : 100); Send("STATUS"); }
-            if (!have) have = Take(cur, &no_more);
+            if (!have && (have = Take(cur, &no_more))) cur_idx = taken_++;
             if (have && !await_id && free_slots > 2 && !retry_after_done) {
                 await_id = next_id_++;
                 Send(std::to_string(await_id) + " " + cur);
@@ -481,10 +543,16 @@ private:
                         free_slots = f ? atoi(f + 5) : free_slots - 1;
                         await_id = 0;
                         if (cur.rfind("SPEED", 0) != 0) inflight++;
+                        if (cur_idx < done_.size()) {             // for "carry on": SPEED is done at once
+                            if (cur.rfind("SPEED", 0) == 0) done_[cur_idx] = true;
+                            else sent_.emplace_back(id, cur_idx);
+                        }
                         have = false;
                         sent++;
                     } else if (!strncmp(rest, "DONE", 4)) {
                         inflight--; free_slots++; retry_after_done = false;
+                        for (auto it = sent_.begin(); it != sent_.end(); ++it)
+                            if (it->first == id) { done_[it->second] = true; sent_.erase(it); break; }
                     } else if (!strncmp(rest, "ERR busy", 8) && id == await_id) {
                         await_id = 0; next_id_--; retry_after_done = inflight > 0;
                         if (!inflight) vTaskDelay(pdMS_TO_TICKS(100));
