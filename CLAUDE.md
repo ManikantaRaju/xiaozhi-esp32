@@ -167,12 +167,12 @@ conversation. Internal RAM (same day): free 52 KB idle / 43.5 KB in a conversati
 - Old copy `MitraByj/head/xiaozhi/` removed (MitraByj commit bd7cf12).
 - Eyes react to Kira's voice level (2026-12-25, `mitra_voice_level.h`: the AEC reference's loudness drives the talking
   bob and a slight widening): judged fine by the user (2026-12-24, seen before the unchanged-frame skip went in).
-- Xiaozhi v2.6.1 trial merge (2026-12-25): branch `upstream-merge-test` (pushed, NOT merged into `mitra`; worktree
-  `C:\MitraLearn\xiaozhi\xiaozhi-merge`): no conflicts, builds, on the head wake word / replies / write / stop / photo
-  all work. The slow photo upload seen first (4.4 s) is NOT v2.6.1: re-measured 2026-12-26 morning, v2.6.1 0.6-0.8 s
-  for ~120 KB, `mitra` 0.9 / 5.1 / 2.9 s for ~145 KB; the server answers in 0.2-0.3 s, the time goes on the Wi-Fi
-  upload, on both versions now and then (TCP send buffer only 5760 B = 4 segments: a lost frame stalls it; a bigger
-  buffer would cost internal RAM exactly when a photo is taken - not changed). 30 min soak on v2.6.1 (2026-12-26):
-  10/10 turns, 0 resets, heap 40-49 KB, CPU as `mitra`, checks work = ready to merge when the user says so.
+- Xiaozhi v2.6.1 MERGED into `mitra` (2026-12-26, user's OK; commit addcd2c): no conflicts, clean build, on the head
+  wake word / replies / write / stop + carry on / diag all work (trial branch `upstream-merge-test` on GitHub is now
+  obsolete). Photo uploads take 0.6-5 s now and then on any version: the Wi-Fi upload, not the server (0.2-0.3 s);
+  TCP send buffer only 5760 B = 4 segments, a bigger one would cost internal RAM exactly when a photo is taken.
+  30 min soak after the merge: 10/10 turns, 0 resets, chat replies 0.6-1.1 s, idle internal heap ~41 KB (~10 KB less
+  than before v2.6.1), lowest 8.4 KB = during a photo -> `CONFIG_CAMERA_PSRAM_DMA=y` (capture DMA buffer in PSRAM,
+  `sdkconfig.defaults.mitra`): lowest 14.6 KB after 3 photos in a conversation, photos still clean (1.4 s).
 - Taking Xiaozhi updates: `git fetch upstream && git merge upstream/main`, conflicts only in the board lines of
   `main/Kconfig.projbuild` / `main/CMakeLists.txt`; rebuild clean; keep the server's patched files (`MitraByj/head/server/patched/`) in step.

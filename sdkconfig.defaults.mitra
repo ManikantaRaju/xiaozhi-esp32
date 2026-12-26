@@ -31,3 +31,7 @@ CONFIG_BT_NIMBLE_SECURITY_ENABLE=n
 
 # Voice server on the PC (xiaozhi-esp32-server in Docker): change here if the PC's address changes
 CONFIG_OTA_URL="http://msi.local:8003/xiaozhi/ota/"
+
+# Camera (2026-12-26): the capture DMA buffer in PSRAM instead of internal RAM (the photo was the internal-heap low
+# point: 8.4 KB free after the Xiaozhi v2.6.1 merge). Photos still checked fine (mitra_camera.h).
+CONFIG_CAMERA_PSRAM_DMA=y
