@@ -165,6 +165,7 @@ conversation. Internal RAM (same day): free 52 KB idle / 43.5 KB in a conversati
   all work. The slow photo upload seen first (4.4 s) is NOT v2.6.1: re-measured 2026-12-26 morning, v2.6.1 0.6-0.8 s
   for ~120 KB, `mitra` 0.9 / 5.1 / 2.9 s for ~145 KB; the server answers in 0.2-0.3 s, the time goes on the Wi-Fi
   upload, on both versions now and then (TCP send buffer only 5760 B = 4 segments: a lost frame stalls it; a bigger
-  buffer would cost internal RAM exactly when a photo is taken - not changed).
+  buffer would cost internal RAM exactly when a photo is taken - not changed). 30 min soak on v2.6.1 (2026-12-26):
+  10/10 turns, 0 resets, heap 40-49 KB, CPU as `mitra`, checks work = ready to merge when the user says so.
 - Taking Xiaozhi updates: `git fetch upstream && git merge upstream/main`, conflicts only in the board lines of
   `main/Kconfig.projbuild` / `main/CMakeLists.txt`; rebuild clean; keep the server's patched files (`MitraByj/head/server/patched/`) in step.
