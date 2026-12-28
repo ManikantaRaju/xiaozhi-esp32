@@ -31,11 +31,13 @@ if [ "${1:-all}" != "py" ]; then
 fi
 run "server lesson engine" bash -c "cd '$SERVER' && '$PY' lesson/test_lesson.py"
 run "server maths curriculum" bash -c "cd '$SERVER' && '$PY' lesson/test_curriculum.py"
+run "server handwriting practice" bash -c "cd '$SERVER' && '$PY' lesson/test_handwriting.py"
 run "server answers" bash -c "cd '$SERVER' && '$PY' test_mitra_answers.py"
 run "server ASR text cleaning" bash -c "cd '$SERVER' && '$PY' providers/asr/test_mitra_text.py"
 run "camera top-down" bash -c "cd '$SERVER/mitra_camera' && '$PY' test_topdown.py"
 run "camera drawing check" bash -c "cd '$SERVER/mitra_camera' && '$PY' test_check.py"
 run "camera clean places" bash -c "cd '$SERVER/mitra_camera' && '$PY' test_place.py"
+run "camera handwriting check" bash -c "cd '$SERVER/mitra_camera' && '$PY' test_handwriting_check.py"
 
 echo
 [ "$fails" -eq 0 ] && echo "all tests passed" || echo "$fails test group(s) FAILED"
