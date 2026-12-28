@@ -30,6 +30,7 @@ if [ "${1:-all}" != "py" ]; then
         "g++ -std=c++20 -O1 -Wall -I mitra/tests/stubs -I main/boards/mitra-head mitra/tests/test_plan.cc -o /tmp/tp && /tmp/tp"
 fi
 run "server lesson engine" bash -c "cd '$SERVER' && '$PY' lesson/test_lesson.py"
+run "server maths curriculum" bash -c "cd '$SERVER' && '$PY' lesson/test_curriculum.py"
 run "server answers" bash -c "cd '$SERVER' && '$PY' test_mitra_answers.py"
 run "server ASR text cleaning" bash -c "cd '$SERVER' && '$PY' providers/asr/test_mitra_text.py"
 run "camera top-down" bash -c "cd '$SERVER/mitra_camera' && '$PY' test_topdown.py"

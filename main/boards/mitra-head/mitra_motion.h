@@ -507,6 +507,7 @@ private:
         uint32_t ping_seq = 0, next_status = Ms();
         bool retry_after_done = false, inked = false;
         size_t cur_idx = 0;
+        int resent = 0;                   // the current line was sent again after a garbled-line ERR
         stop_ = false;
         ESP_LOGI(TAG, "%s: started", what.c_str());
         while (true) {
@@ -543,6 +544,7 @@ private:
                         free_slots = f ? atoi(f + 5) : free_slots - 1;
                         await_id = 0;
                         if (cur.rfind("SPEED", 0) != 0) inflight++;
+                        resent = 0;
                         if (cur_idx < done_.size()) {             // for "carry on": SPEED is done at once
                             if (cur.rfind("SPEED", 0) == 0) done_[cur_idx] = true;
                             else sent_.emplace_back(id, cur_idx);
@@ -553,6 +555,14 @@ private:
                         inflight--; free_slots++; retry_after_done = false;
                         for (auto it = sent_.begin(); it != sent_.end(); ++it)
                             if (it->first == id) { done_[it->second] = true; sent_.erase(it); break; }
+                    } else if ((!strncmp(rest, "ERR args", 8) || !strncmp(rest, "ERR unknown", 11)) && id == await_id &&
+                               resent == 0) {
+                        // a garbled line (2026-12-28: "ERR args" at the start of 3 jobs, noise on the link while the
+                        // speaker starts): the C6 did not run it, so the same line goes again once with a new id
+                        ESP_LOGW(TAG, "C6: %s -> sending the line again", line_);
+                        MitraDiag::Get().Note("link: garbled line, sent again (%.30s)", rest);
+                        await_id = 0;
+                        resent = 1;
                     } else if (!strncmp(rest, "ERR busy", 8) && id == await_id) {
                         await_id = 0; next_id_--; retry_after_done = inflight > 0;
                         if (!inflight) vTaskDelay(pdMS_TO_TICKS(100));

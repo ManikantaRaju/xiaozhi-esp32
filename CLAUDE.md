@@ -89,6 +89,8 @@ server (`head/server`, Docker), docs. The old copy `MitraByj/head/xiaozhi/` is r
   server job and which lines the C6 finished; a stop keeps the rest from the start of the interrupted stroke (+ the
   last SPEED); tool `self.mitra.resume`, server shortcut "carry on / go on / keep going / continue". Not for the app's
   stream, forgotten when a new job starts. Live: ELEPHANT stopped with 16 of 23 lines left, carried on, camera check 0.99.
+- Link: a line the C6 answers with `ERR args` / `ERR unknown` (garbled: seen at the start of 3 jobs, noise while the
+  speaker starts) is sent again once with a new id (2026-12-28, `MitraMotion::Run`; diag event "link: garbled line").
 - `mitra_diag.h` (2026-12-26): boot reason (power on / CRASH panic / watchdog / POWER DIP brownout ...) + the last 24
   events (job ends, motion board connected, camera failures, internal heap low points). Hidden tool `self.mitra.diag`;
   the server asks at every connection and keeps it: log line `MitraDiag` + `MitraByj/head/server/data/mitra_diag.log`.
