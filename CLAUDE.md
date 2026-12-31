@@ -115,6 +115,11 @@ server (`head/server`, Docker), docs. The old copy `MitraByj/head/xiaozhi/` is r
 
 ## Voice server (on the PC)
 
+**Since 2026-12-31 the head talks to OUR OWN server** `MitraByj/server` (container `mitra-server`, ws port 8100,
+photos 8103; same head firmware, Xiaozhi wire format; it runs the same brain files from `head/server`). The old
+server below still does OTA (8003) and hands out the address; fallback = `server.websocket` port 8000 in its
+`data/.config.yaml` + restart `mitra-voice-server` + reset the head. MitraByj CLAUDE.md "OWN VOICE SERVER".
+
 `MitraByj/head/server` – xiaozhi-esp32-server in Docker (`docker compose up -d`, container `mitra-voice-server`),
 ports 8000 (websocket) and 8003 (OTA / vision). ASR **local Whisper turbo** (default since 2026-12-09, children's
 audio stays on the PC: `head/server/local_whisper/start.bat` MUST be running, port 19000 (9000 could be taken by Windows for other programs); Groq still in the config for
@@ -165,8 +170,11 @@ conversation. Internal RAM (same day): free 52 KB idle / 43.5 KB in a conversati
 
 ## Open items
 
-- RoboSketch app over BLE: works (user, 2026-12-25). First child try: plan ready (`MitraByj/head/CHILD_TRY.md`),
-  postponed by the user.
+- RoboSketch app over BLE: works (user, 2026-12-25). NEXT MILESTONE (decision 2026-12-31): first child session =
+  print letters + adding level 1, checklist `MitraByj/head/CHILD_SESSION_CHECKLIST.md`, plan `CHILD_TRY.md`.
+- Server only (2026-12-31, MitraByj CLAUDE.md "DECISIONS 2026-12-31"): per-child profiles (Kira asks "Who is
+  practising today?", guest = nothing saved, reset only by `lesson/profiles.py` on the PC), print default with cursive
+  and notebook lines per child, test-run progress reset, Whisper number loops dropped. No head change.
 - Old copy `MitraByj/head/xiaozhi/` removed (MitraByj commit bd7cf12).
 - Eyes react to Kira's voice level (2026-12-25, `mitra_voice_level.h`: the AEC reference's loudness drives the talking
   bob and a slight widening): judged fine by the user (2026-12-24; again 2026-12-31 with the unchanged-frame skip).
