@@ -169,7 +169,7 @@ conversation. Internal RAM (same day): free 52 KB idle / 43.5 KB in a conversati
   postponed by the user.
 - Old copy `MitraByj/head/xiaozhi/` removed (MitraByj commit bd7cf12).
 - Eyes react to Kira's voice level (2026-12-25, `mitra_voice_level.h`: the AEC reference's loudness drives the talking
-  bob and a slight widening): judged fine by the user (2026-12-24, seen before the unchanged-frame skip went in).
+  bob and a slight widening): judged fine by the user (2026-12-24; again 2026-12-31 with the unchanged-frame skip).
 - Xiaozhi v2.6.1 MERGED into `mitra` (2026-12-26, user's OK; commit addcd2c): no conflicts, clean build, on the head
   wake word / replies / write / stop + carry on / diag all work (trial branch `upstream-merge-test` on GitHub is now
   obsolete). Photo uploads take 0.6-5 s now and then on any version: the Wi-Fi upload, not the server (0.2-0.3 s);
