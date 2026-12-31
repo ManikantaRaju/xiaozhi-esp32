@@ -115,10 +115,10 @@ server (`head/server`, Docker), docs. The old copy `MitraByj/head/xiaozhi/` is r
 
 ## Voice server (on the PC)
 
-**Since 2026-12-31 the head talks to OUR OWN server** `MitraByj/server` (container `mitra-server`, ws port 8100,
-photos 8103; same head firmware, Xiaozhi wire format; it runs the same brain files from `head/server`). The old
-server below still does OTA (8003) and hands out the address; fallback = `server.websocket` port 8000 in its
-`data/.config.yaml` + restart `mitra-voice-server` + reset the head. MitraByj CLAUDE.md "OWN VOICE SERVER".
+**Since 2026-12-31 the head talks to OUR OWN server** `MitraByj/server` (container `mitra-server`: websocket 8100,
+OTA 8003, photos 8103; same head firmware, Xiaozhi wire format; it runs the brain files in `MitraByj/head/server`).
+The old xiaozhi-esp32-server is DELETED (container, images, `patched/`, its Docker files); what follows about it is
+history. Start: `cd MitraByj/server && docker compose up -d`. MitraByj CLAUDE.md "OWN VOICE SERVER".
 
 `MitraByj/head/server` – xiaozhi-esp32-server in Docker (`docker compose up -d`, container `mitra-voice-server`),
 ports 8000 (websocket) and 8003 (OTA / vision). ASR **local Whisper turbo** (default since 2026-12-09, children's

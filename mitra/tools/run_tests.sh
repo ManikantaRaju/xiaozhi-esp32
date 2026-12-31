@@ -3,8 +3,8 @@
 #     bash mitra/tools/run_tests.sh            (all)
 #     bash mitra/tools/run_tests.sh py         (only the Python ones: no Docker needed)
 # Head (this repo): the C++ tests in the ESP-IDF Docker image (no g++ on Windows). Server (MitraByj, next to this
-# repo): lesson engine, answer matching, camera top-down / drawing check / clean places. Not here: test_llm_tools.py
-# (needs Ollama running and takes minutes) and anything that needs the robot (mitra/tools/say_test.py).
+# repo): lesson engine, answer matching, camera top-down / drawing check / clean places. Not here: the intent test
+# (MitraByj server/tests/intent20_own.py: needs Ollama + the container, takes minutes) and anything that needs the robot (mitra/tools/say_test.py).
 set -u
 HEAD="$(cd "$(dirname "$0")/../.." && pwd)"
 SERVER="${MITRA_SERVER:-/c/MitraLearn/MitraByj/head/server}"

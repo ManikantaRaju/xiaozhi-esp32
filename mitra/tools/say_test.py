@@ -6,7 +6,7 @@ monitor first (only one program can hold COM9); the head is not reset.
     python mitra/tools/say_test.py "Write A." --wait 30
     python mitra/tools/say_test.py "Take a photo." --wait 15                   (photo in MitraByj head/server/data/photos)
 
-Needs: local_tts/start.bat running (port 19002), the container mitra-voice-server, pyserial. Kokoro's af_heart was
+Needs: local_tts/start.bat running (port 19002), the container mitra-server (MitraByj/server), pyserial. Kokoro's af_heart was
 heard reliably as the 'child' on 2026-12-24 (am_michael was taken as noise by the server VAD).
 """
 import argparse
@@ -28,7 +28,7 @@ ap.add_argument("--wait", type=float, default=15, help="seconds to listen after 
 ap.add_argument("--voice", default="af_heart")
 ap.add_argument("--port", default="COM9")
 ap.add_argument("--head", default=r"Mitra|State|>>|<<|Wake|E \(|W \(", help="regex for the head lines to show")
-ap.add_argument("--server", default=r"Mitra|shortcut|Whisper|Traceback|Error|工具|mcp工具调用请求",
+ap.add_argument("--server", default=r"Mitra|shortcut|heard|TURN|LESSON|SESSION|Traceback|Error",
                 help="regex for the server lines to show")
 a = ap.parse_args()
 
@@ -66,7 +66,7 @@ for line in lines:
     if re.search(a.head, line):
         print(line[:220])
 print("---- server")
-out = subprocess.run(["docker", "logs", "mitra-voice-server", "--since", since], capture_output=True, text=True,
+out = subprocess.run(["docker", "logs", "mitra-server", "--since", since], capture_output=True, text=True,
                      encoding="utf-8", errors="replace")
 for line in (out.stdout + out.stderr).splitlines():
     if re.search(a.server, line) and "IGNORED" not in line:
