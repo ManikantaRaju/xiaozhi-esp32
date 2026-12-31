@@ -118,7 +118,8 @@ server (`head/server`, Docker), docs. The old copy `MitraByj/head/xiaozhi/` is r
 **Since 2026-12-31 the head talks to OUR OWN server** `MitraByj/server` (container `mitra-server`: websocket 8100,
 OTA 8003, photos 8103; same head firmware, Xiaozhi wire format; it runs the brain files in `MitraByj/head/server`).
 The old xiaozhi-esp32-server is DELETED (container, images, `patched/`, its Docker files); what follows about it is
-history. Start: `cd MitraByj/server && docker compose up -d`. MitraByj CLAUDE.md "OWN VOICE SERVER".
+history. Start: `cd MitraByj/server && docker compose up -d`. No Xiaozhi code on the PC side any more (the brain talks
+to the server through `MitraByj/head/server/mitra_api.py`); the head firmware stays Xiaozhi until our own passes (user, 2026-12-31). MitraByj CLAUDE.md "OWN VOICE SERVER".
 
 `MitraByj/head/server` – xiaozhi-esp32-server in Docker (`docker compose up -d`, container `mitra-voice-server`),
 ports 8000 (websocket) and 8003 (OTA / vision). ASR **local Whisper turbo** (default since 2026-12-09, children's
@@ -135,7 +136,7 @@ set_theme (`patched/mcp_executor.py`). Whisper runs int8_float16 (1.2 GB instead
 (it changed the prompt every minute = full re-read, ~2 s). 2nd 30 min session 2026-12-23: 0 resets, heap flat, server
 reply median 1.4 s. PC: Windows "Best performance" + charger (Balanced halved the CPU and doubled every stage), no
 sleep while Mitra runs (a standby reset the GPU: Whisper, gemma and Kokoro all failed at once). The ASR text is cleaned before the LLM
-(`providers/asr/mitra_text.py`: wake word removed, lone letter / number -> "Write X"; since 2026-12-23 also: Kira's own
+(`MitraByj/head/server/mitra_text.py`: wake word removed, lone letter / number -> "Write X"; since 2026-12-23 also: Kira's own
 words heard back = dropped (echo filter), one unclear word while Kira speaks = "Stop", "Nein" -> nine, "think ... rhyme" ->
 sing, Whisper hallucinations ("Thank you" x n, faint clips) dropped; server ASR minimum 0.72 s in `patched/asr_base.py`). Lessons: `head/server/lesson/`
 (engine + `golden_demo.yaml`, LLM tool `mitra_lesson`, demo mode `mitra_lesson_autostart`). Since 2026-12-24 also
