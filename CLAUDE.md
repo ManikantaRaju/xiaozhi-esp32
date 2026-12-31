@@ -108,7 +108,8 @@ server (`head/server`, Docker), docs. The old copy `MitraByj/head/xiaozhi/` is r
 - `mitra_app_link.h` + `mitra_grbl.h` – RoboSketch app over BLE: Nordic UART service advertised as "Mitra",
   GRBL-style (one `ok` per line, `!` / Ctrl-X = stop + banner, `M2` = park and answer when finished, 2 min silence
   mid-job = stop). App settings: Mitra preset, then paper 210 x 144 and reply timeout 300 s (`mitra/APP_LINK.md`).
-  WORKS with the app on the head (user, 2026-12-25).
+  WORKS with the app on the head (user, 2026-12-25; again 2026-12-31 after the Xiaozhi v2.6.1 merge, carry-on / diag /
+  link-resend changes and the ballpoint pen).
 - Also ours: the board entry in `main/Kconfig.projbuild` + `main/CMakeLists.txt` (keep when merging upstream),
   `CMakeLists.txt` (defaults + Windows fix), `sdkconfig.defaults.mitra`, `.gitattributes`, `mitra/`.
 
